@@ -1,0 +1,364 @@
+"""FastMCP app: 2 transport (stdio, streamable-http) + /healthz (FR-MCP-01).
+
+Moi MCP tool chi la vo boc goi GovernedKernel.invoke - pipeline
+auth -> kill switch -> policy -> tool -> audit chay trong kernel.
+"""
+
+from __future__ import annotations
+
+import os
+from typing import Any
+
+from mcp.server.fastmcp import Context, FastMCP
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+
+from odoo_governed.config import Settings
+from odoo_governed.server.kernel import GovernedKernel
+
+
+def _http_bearer(ctx: Context | None) -> str:
+    """Lay Bearer token tu request HTTP (streamable-http); rong voi stdio."""
+    if ctx is None:
+        return ""
+    try:
+        req = getattr(ctx.request_context, "request", None)
+        if req is None:
+            return ""
+        auth = getattr(req, "headers", {}).get("authorization", "")
+        if auth.lower().startswith("bearer "):
+            return auth[7:].strip()
+    except Exception:
+        return ""
+    return ""
+
+
+def _caller_key(ctx: Context | None, settings: Settings) -> str:
+    """Uu tien Authorization header; stdio dung MCP_STDIO_API_KEY."""
+    return _http_bearer(ctx) or settings.mcp_stdio_api_key
+
+
+def build_server(settings: Settings, kernel: GovernedKernel) -> FastMCP:
+    """Dung FastMCP server dang ky day du tool contracts."""
+    mcp: FastMCP = FastMCP(
+        "odoo-governed",
+        instructions=(
+            "Governed Odoo MCP: chi tra cuu read-only va tao draft. "
+            "Khong bao gio post/confirm/unlink/gui email."
+        ),
+    )
+
+    def _call(ctx: Context | None, tool: str, args: dict[str, Any]) -> dict[str, Any]:
+        return kernel.invoke(api_key=_caller_key(ctx, settings), tool_name=tool, args=args)
+
+    # ---- Tier 0 read-only ----
+
+    @mcp.tool(name="search_partners")
+    def search_partners(
+        ctx: Context,
+        query: str,
+        partner_type: str = "any",
+        vat: str | None = None,
+        limit: int = 10,
+    ) -> dict[str, Any]:
+        """Tim res.partner toi gian (id, name, vat, email, phone) + citations."""
+        return _call(
+            ctx,
+            "search_partners",
+            {
+                "query": query,
+                "partner_type": partner_type,
+                "vat": vat,
+                "limit": limit,
+            },
+        )
+
+    @mcp.tool(name="search_products")
+    def search_products(
+        ctx: Context,
+        query: str,
+        sku: str | None = None,
+        include_stock: bool = False,
+        limit: int = 10,
+    ) -> dict[str, Any]:
+        """Tim product.product; an standard_price voi role sales."""
+        return _call(
+            ctx,
+            "search_products",
+            {
+                "query": query,
+                "sku": sku,
+                "include_stock": include_stock,
+                "limit": limit,
+            },
+        )
+
+    @mcp.tool(name="get_sale_orders")
+    def get_sale_orders(
+        ctx: Context,
+        partner_id: int | None = None,
+        order_ref: str | None = None,
+        state: str | None = None,
+        limit: int = 10,
+    ) -> dict[str, Any]:
+        """Tra cuu bao gia/don ban + trang thai + tong tien + citations."""
+        return _call(
+            ctx,
+            "get_sale_orders",
+            {
+                "partner_id": partner_id,
+                "order_ref": order_ref,
+                "state": state,
+                "limit": limit,
+            },
+        )
+
+    @mcp.tool(name="get_vendor_bills")
+    def get_vendor_bills(
+        ctx: Context,
+        partner_id: int | None = None,
+        invoice_ref: str | None = None,
+        state: str | None = None,
+        limit: int = 10,
+    ) -> dict[str, Any]:
+        """Tra cuu hoa don mua hang (chan role sales)."""
+        return _call(
+            ctx,
+            "get_vendor_bills",
+            {
+                "partner_id": partner_id,
+                "invoice_ref": invoice_ref,
+                "state": state,
+                "limit": limit,
+            },
+        )
+
+    @mcp.tool(name="get_crm_leads")
+    def get_crm_leads(
+        ctx: Context,
+        partner_id: int | None = None,
+        email: str | None = None,
+        tag: str | None = None,
+        limit: int = 10,
+    ) -> dict[str, Any]:
+        """Tra cuu CRM lead hien huu (chong tao trung lead)."""
+        return _call(
+            ctx,
+            "get_crm_leads",
+            {
+                "partner_id": partner_id,
+                "email": email,
+                "tag": tag,
+                "limit": limit,
+            },
+        )
+
+    @mcp.tool(name="hybrid_rag_query")
+    def hybrid_rag_query(
+        ctx: Context,
+        question: str,
+        include_odoo_live: bool = True,
+        doc_types: list[str] | None = None,
+        top_k: int = 5,
+    ) -> dict[str, Any]:
+        """Hybrid RAG: trich dan bat buoc, RBAC pre-filter, abstain khi thieu nguon."""
+        return _call(
+            ctx,
+            "hybrid_rag_query",
+            {
+                "question": question,
+                "include_odoo_live": include_odoo_live,
+                "doc_types": doc_types,
+                "top_k": top_k,
+            },
+        )
+
+    @mcp.tool(name="get_ingestion_job_status")
+    def get_ingestion_job_status(
+        ctx: Context,
+        job_id: str | None = None,
+        idempotency_key: str | None = None,
+    ) -> dict[str, Any]:
+        """Trang thai job boc tach, warning flags, odoo_record_id, HITL."""
+        return _call(
+            ctx,
+            "get_ingestion_job_status",
+            {
+                "job_id": job_id,
+                "idempotency_key": idempotency_key,
+            },
+        )
+
+    @mcp.tool(name="get_system_governance_status")
+    def get_system_governance_status(ctx: Context) -> dict[str, Any]:
+        """env + trang thai kill switch + thong ke ALLOW/DENY 24h."""
+        return _call(ctx, "get_system_governance_status", {})
+
+    # ---- Tier 1 draft-only write ----
+
+    @mcp.tool(name="extract_and_create_draft_vendor_bill")
+    def extract_and_create_draft_vendor_bill(
+        ctx: Context,
+        idempotency_key: str,
+        file_base64: str,
+        filename: str,
+        source_channel: str = "api_upload",
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """Boc tach -> math check -> doi chieu -> draft account.move (khong bao gio post)."""
+        return _call(
+            ctx,
+            "extract_and_create_draft_vendor_bill",
+            {
+                "idempotency_key": idempotency_key,
+                "file_base64": file_base64,
+                "filename": filename,
+                "source_channel": source_channel,
+                "dry_run": dry_run,
+            },
+        )
+
+    @mcp.tool(name="create_draft_vendor_bill")
+    def create_draft_vendor_bill(
+        ctx: Context,
+        idempotency_key: str,
+        partner_id: int,
+        invoice_ref: str,
+        invoice_date: str,
+        currency: str,
+        lines: list[dict[str, Any]],
+        due_date: str | None = None,
+        attachment_base64: str | None = None,
+        warnings: list[str] | None = None,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """Tao account.move draft tu payload da kiem chung."""
+        return _call(
+            ctx,
+            "create_draft_vendor_bill",
+            {
+                "idempotency_key": idempotency_key,
+                "partner_id": partner_id,
+                "invoice_ref": invoice_ref,
+                "invoice_date": invoice_date,
+                "due_date": due_date,
+                "currency": currency,
+                "lines": lines,
+                "attachment_base64": attachment_base64,
+                "warnings": warnings or [],
+                "dry_run": dry_run,
+            },
+        )
+
+    @mcp.tool(name="extract_and_create_draft_rfq")
+    def extract_and_create_draft_rfq(
+        ctx: Context,
+        idempotency_key: str,
+        content_text_or_file: str,
+        source_channel: str = "email",
+        create_quotation_if_matched: bool = True,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """Boc tach RFQ -> crm.lead (+ sale.order draft neu khop). Khong confirm/email."""
+        return _call(
+            ctx,
+            "extract_and_create_draft_rfq",
+            {
+                "idempotency_key": idempotency_key,
+                "content_text_or_file": content_text_or_file,
+                "source_channel": source_channel,
+                "create_quotation_if_matched": create_quotation_if_matched,
+                "dry_run": dry_run,
+            },
+        )
+
+    @mcp.tool(name="create_draft_crm_lead")
+    def create_draft_crm_lead(
+        ctx: Context,
+        idempotency_key: str,
+        name: str,
+        partner_id: int | None = None,
+        contact_name: str | None = None,
+        email: str | None = None,
+        phone: str | None = None,
+        description: str = "",
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """Tao crm.lead gan tag ai-draft + internal note."""
+        return _call(
+            ctx,
+            "create_draft_crm_lead",
+            {
+                "idempotency_key": idempotency_key,
+                "name": name,
+                "partner_id": partner_id,
+                "contact_name": contact_name,
+                "email": email,
+                "phone": phone,
+                "description": description,
+                "dry_run": dry_run,
+            },
+        )
+
+    @mcp.tool(name="create_draft_quotation")
+    def create_draft_quotation(
+        ctx: Context,
+        idempotency_key: str,
+        partner_id: int,
+        lines: list[dict[str, Any]],
+        lead_id: int | None = None,
+        note: str | None = None,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """Tao sale.order draft voi san pham da xac minh ton tai."""
+        return _call(
+            ctx,
+            "create_draft_quotation",
+            {
+                "idempotency_key": idempotency_key,
+                "partner_id": partner_id,
+                "lines": lines,
+                "lead_id": lead_id,
+                "note": note,
+                "dry_run": dry_run,
+            },
+        )
+
+    @mcp.tool(name="post_internal_note_on_draft")
+    def post_internal_note_on_draft(
+        ctx: Context,
+        model: str,
+        record_id: int,
+        body_text: str,
+    ) -> dict[str, Any]:
+        """Ghi mail.mt_note len ban ghi draft (partner_ids=[], khong gui email)."""
+        return _call(
+            ctx,
+            "post_internal_note_on_draft",
+            {
+                "model": model,
+                "record_id": record_id,
+                "body_text": body_text,
+            },
+        )
+
+    @mcp.custom_route("/healthz", methods=["GET"])
+    async def healthz(_request: Request) -> JSONResponse:
+        return JSONResponse({"status": "ok", "env": settings.app_env})
+
+    return mcp
+
+
+def serve(settings: Settings, kernel: GovernedKernel) -> None:
+    """Chay server theo MCP_TRANSPORT (stdio | streamable-http)."""
+    mcp = build_server(settings, kernel)
+    if settings.mcp_transport == "streamable-http":
+        mcp.settings.host = settings.mcp_host
+        mcp.settings.port = settings.mcp_port
+        mcp.run(transport="streamable-http")
+    else:
+        mcp.run(transport="stdio")
+
+
+def _stdio_key_from_env() -> str:
+    return os.environ.get("MCP_STDIO_API_KEY", "")

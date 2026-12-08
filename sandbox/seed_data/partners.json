@@ -1,0 +1,110 @@
+[
+  {
+    "id": 1,
+    "name": "Cong ty Demo Alpha",
+    "vat": "SB-VN00000001",
+    "email": "contact1@demo-customer1.example.com",
+    "phone": "+84900000001",
+    "is_company": true,
+    "partner_type": "customer"
+  },
+  {
+    "id": 2,
+    "name": "Cong ty Demo Beta",
+    "vat": "SB-VN00000002",
+    "email": "contact2@demo-customer2.example.com",
+    "phone": "+84900000002",
+    "is_company": true,
+    "partner_type": "customer"
+  },
+  {
+    "id": 3,
+    "name": "Cong ty Demo Gamma",
+    "vat": "SB-VN00000003",
+    "email": "contact3@demo-customer3.example.com",
+    "phone": "+84900000003",
+    "is_company": true,
+    "partner_type": "customer"
+  },
+  {
+    "id": 4,
+    "name": "Cong ty Demo Delta",
+    "vat": "SB-VN00000004",
+    "email": "contact4@demo-customer4.example.com",
+    "phone": "+84900000004",
+    "is_company": true,
+    "partner_type": "customer"
+  },
+  {
+    "id": 5,
+    "name": "Cong ty Demo Epsilon",
+    "vat": "SB-VN00000005",
+    "email": "contact5@demo-customer5.example.com",
+    "phone": "+84900000005",
+    "is_company": true,
+    "partner_type": "customer"
+  },
+  {
+    "id": 6,
+    "name": "Cong ty Demo Zeta",
+    "vat": "SB-VN00000006",
+    "email": "contact6@demo-customer6.example.com",
+    "phone": "+84900000006",
+    "is_company": true,
+    "partner_type": "customer"
+  },
+  {
+    "id": 101,
+    "name": "NCC Demo Sao Mai",
+    "vat": "SB-VN00000101",
+    "email": "sales@demo-vendor1.example.com",
+    "phone": "+84910000001",
+    "is_company": true,
+    "partner_type": "supplier"
+  },
+  {
+    "id": 102,
+    "name": "NCC Demo Song Lam",
+    "vat": "SB-VN00000102",
+    "email": "sales@demo-vendor2.example.com",
+    "phone": "+84910000002",
+    "is_company": true,
+    "partner_type": "supplier"
+  },
+  {
+    "id": 103,
+    "name": "NCC Demo Phuong Nam",
+    "vat": "SB-VN00000103",
+    "email": "sales@demo-vendor3.example.com",
+    "phone": "+84910000003",
+    "is_company": true,
+    "partner_type": "supplier"
+  },
+  {
+    "id": 104,
+    "name": "NCC Demo Bach Ma",
+    "vat": "SB-VN00000104",
+    "email": "sales@demo-vendor4.example.com",
+    "phone": "+84910000004",
+    "is_company": true,
+    "partner_type": "supplier"
+  },
+  {
+    "id": 105,
+    "name": "NCC Demo Thanh Long",
+    "vat": "SB-VN00000105",
+    "email": "sales@demo-vendor5.example.com",
+    "phone": "+84910000005",
+    "is_company": true,
+    "partner_type": "supplier"
+  },
+  {
+    "id": 106,
+    "name": "NCC Demo Hoang Gia",
+    "vat": "SB-VN00000106",
+    "email": "sales@demo-vendor6.example.com",
+    "phone": "+84910000006",
+    "is_company": true,
+    "partner_type": "supplier"
+  }
+]

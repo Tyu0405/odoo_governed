@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# uv / venv
+.venv/
+venv/
+
+# Secrets & env files - KHONG BAO GIO commit
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.local.txt
+SECRETS*
+
+# Internal docs - khong dua vao repo public
+docs/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

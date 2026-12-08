@@ -1,0 +1,28 @@
+{
+  "vendor_name": "NCC Demo Song Lam",
+  "vendor_vat": "SB-VN00000102",
+  "vendor_email": "sales@demo-vendor2.example.com",
+  "invoice_ref": "INV-DEMO-0002",
+  "invoice_date": "2026-12-02",
+  "due_date": "2027-01-02",
+  "currency": "VND",
+  "lines": [
+    {
+      "description": "Man hinh 27in Demo v1",
+      "quantity": 3,
+      "unit_price": 5200000,
+      "tax_rate": 0.1,
+      "line_subtotal": 15600000
+    }
+  ],
+  "subtotal": 15600000,
+  "tax_total": 1560000,
+  "grand_total": 18000000,
+  "field_confidence": {
+    "invoice_ref": 0.95,
+    "invoice_date": 0.95,
+    "subtotal": 0.95,
+    "tax_total": 0.95,
+    "grand_total": 0.95
+  }
+}

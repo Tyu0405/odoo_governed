@@ -1,0 +1,69 @@
+"""Cau hinh ung dung bang pydantic-settings (FR-ENV).
+
+Nguyen tac:
+- KHONG co gia tri mac dinh nao tro vao prod that.
+- Moi response deu gan nhan `env` va `trace_id` (FR-ENV-02).
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+from pydantic import Field
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+EnvName = Literal["prod", "sandbox"]
+EgressPolicy = Literal["local_only", "cloud_zdr"]
+
+
+class Settings(BaseSettings):
+    """Bien moi truong cua service. Doc tu .env / environment."""
+
+    model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
+
+    # --- Moi truong (FR-ENV-01) ---
+    app_env: EnvName = Field(default="sandbox", alias="APP_ENV")
+    expected_odoo_db: str = Field(default="", alias="EXPECTED_ODOO_DB")
+    data_egress_policy: EgressPolicy = Field(default="local_only", alias="DATA_EGRESS_POLICY")
+    prod_lock: bool = Field(default=False, alias="PROD_LOCK")
+
+    # --- Service PostgreSQL (pgvector + audit + control) ---
+    database_url: str = Field(default="", alias="DATABASE_URL")
+
+    # --- Odoo JSON-2 API (service user, least-privilege) ---
+    odoo_base_url: str = Field(default="", alias="ODOO_BASE_URL")
+    odoo_api_mode: Literal["json2", "legacy"] = Field(default="json2", alias="ODOO_API_MODE")
+    odoo_service_api_key: str = Field(default="", alias="ODOO_SERVICE_API_KEY")
+
+    # --- MCP server ---
+    mcp_transport: Literal["stdio", "streamable-http"] = Field(default="stdio", alias="MCP_TRANSPORT")
+    mcp_host: str = Field(default="127.0.0.1", alias="MCP_HOST")
+    mcp_port: int = Field(default=8000, alias="MCP_PORT")
+    mcp_stdio_api_key: str = Field(default="", alias="MCP_STDIO_API_KEY")
+    admin_api_key: str = Field(default="", alias="ADMIN_API_KEY")
+
+    # --- Guardrails ---
+    rate_limit_tier0_rpm: int = Field(default=60, alias="RATE_LIMIT_TIER0_RPM")
+    rate_limit_tier1_rpm: int = Field(default=15, alias="RATE_LIMIT_TIER1_RPM")
+    max_document_bytes: int = Field(default=15 * 1024 * 1024, alias="MAX_DOCUMENT_BYTES")
+    high_value_threshold: float = Field(default=50_000_000.0, alias="HIGH_VALUE_THRESHOLD")
+    kill_switch_cache_ttl: float = Field(default=2.0, alias="KILL_SWITCH_CACHE_TTL")
+
+    # --- RAG ---
+    rag_min_similarity: float = Field(default=0.35, alias="RAG_MIN_SIMILARITY")
+    embedding_dim: int = Field(default=1024, alias="EMBEDDING_DIM")
+    embedding_model: str = Field(default="deterministic-fake", alias="EMBEDDING_MODEL")
+
+    def validate_startup(self) -> list[str]:
+        """Tra ve danh sach loi cau hinh thieu truoc khi serve."""
+        problems: list[str] = []
+        if not self.expected_odoo_db:
+            problems.append("EXPECTED_ODOO_DB chua duoc cau hinh")
+        if self.app_env == "prod" and not self.prod_lock:
+            problems.append("APP_ENV=prod bat buoc PROD_LOCK=true de khoa script demo")
+        return problems
+
+
+def get_settings() -> Settings:
+    """Doc settings tu moi truong (moi lan goi doc lai de test de dang)."""
+    return Settings()

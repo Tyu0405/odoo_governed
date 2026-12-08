@@ -1,0 +1,71 @@
+# Ma tran quyen RBAC (role x tool x env) - FR-MCP-03.
+# Fail-closed: tool khong nam trong `allow` (va khong bi `deny` truoc) => tu choi.
+# `*` trong env = ap dung cho ca prod lan sandbox.
+
+version: 1
+
+roles:
+  admin:
+    "*":
+      allow: ["*"]
+      deny: []
+
+  auditor:
+    "*":
+      allow:
+        - search_partners
+        - search_products
+        - get_sale_orders
+        - get_vendor_bills
+        - get_crm_leads
+        - hybrid_rag_query
+        - get_ingestion_job_status
+        - get_system_governance_status
+      deny:
+        - extract_and_create_draft_vendor_bill
+        - create_draft_vendor_bill
+        - extract_and_create_draft_rfq
+        - create_draft_crm_lead
+        - create_draft_quotation
+        - post_internal_note_on_draft
+
+  finance:
+    "*":
+      allow:
+        - search_partners
+        - search_products
+        - get_sale_orders
+        - get_vendor_bills
+        - get_crm_leads
+        - hybrid_rag_query
+        - get_ingestion_job_status
+        - extract_and_create_draft_vendor_bill
+        - create_draft_vendor_bill
+        - post_internal_note_on_draft
+      deny:
+        - get_system_governance_status
+        - extract_and_create_draft_rfq
+        - create_draft_crm_lead
+        - create_draft_quotation
+
+  sales:
+    "*":
+      allow:
+        - search_partners
+        - search_products
+        - get_sale_orders
+        - get_crm_leads
+        - hybrid_rag_query
+        - get_ingestion_job_status
+        - extract_and_create_draft_rfq
+        - create_draft_crm_lead
+        - create_draft_quotation
+        - post_internal_note_on_draft
+      deny:
+        - get_vendor_bills
+        - extract_and_create_draft_vendor_bill
+        - create_draft_vendor_bill
+        - get_system_governance_status
+      # Field redaction: sales khong bao gio thay gia von (TC-SEC-08b)
+      field_redactions:
+        search_products: [standard_price]

@@ -1,0 +1,242 @@
+[
+  {
+    "id": 201,
+    "default_code": "SKU-101",
+    "name": "May tinh xach tay Demo v1",
+    "list_price": 15000000.0,
+    "standard_price": 9000000,
+    "uom": "Units",
+    "qty_available": 0,
+    "env": "sandbox"
+  },
+  {
+    "id": 202,
+    "default_code": "SKU-102",
+    "name": "Chuot khong day Demo v1",
+    "list_price": 350000.0,
+    "standard_price": 180000,
+    "uom": "Units",
+    "qty_available": 7,
+    "env": "sandbox"
+  },
+  {
+    "id": 203,
+    "default_code": "SKU-103",
+    "name": "Ban phim co Demo v1",
+    "list_price": 1200000.0,
+    "standard_price": 700000,
+    "uom": "Units",
+    "qty_available": 14,
+    "env": "sandbox"
+  },
+  {
+    "id": 204,
+    "default_code": "SKU-104",
+    "name": "Man hinh 27in Demo v1",
+    "list_price": 5200000.0,
+    "standard_price": 3400000,
+    "uom": "Units",
+    "qty_available": 21,
+    "env": "sandbox"
+  },
+  {
+    "id": 205,
+    "default_code": "SKU-105",
+    "name": "May tinh xach tay Demo v2",
+    "list_price": 15750000.0,
+    "standard_price": 9000000,
+    "uom": "Units",
+    "qty_available": 28,
+    "env": "sandbox"
+  },
+  {
+    "id": 206,
+    "default_code": "SKU-106",
+    "name": "Chuot khong day Demo v2",
+    "list_price": 367500.0,
+    "standard_price": 180000,
+    "uom": "Units",
+    "qty_available": 35,
+    "env": "sandbox"
+  },
+  {
+    "id": 207,
+    "default_code": "SKU-107",
+    "name": "Ban phim co Demo v2",
+    "list_price": 1260000.0,
+    "standard_price": 700000,
+    "uom": "Units",
+    "qty_available": 42,
+    "env": "sandbox"
+  },
+  {
+    "id": 208,
+    "default_code": "SKU-108",
+    "name": "Man hinh 27in Demo v2",
+    "list_price": 5460000.0,
+    "standard_price": 3400000,
+    "uom": "Units",
+    "qty_available": 49,
+    "env": "sandbox"
+  },
+  {
+    "id": 209,
+    "default_code": "SKU-109",
+    "name": "May tinh xach tay Demo v3",
+    "list_price": 16500000.000000002,
+    "standard_price": 9000000,
+    "uom": "Units",
+    "qty_available": 6,
+    "env": "sandbox"
+  },
+  {
+    "id": 210,
+    "default_code": "SKU-110",
+    "name": "Chuot khong day Demo v3",
+    "list_price": 385000.00000000006,
+    "standard_price": 180000,
+    "uom": "Units",
+    "qty_available": 13,
+    "env": "sandbox"
+  },
+  {
+    "id": 211,
+    "default_code": "SKU-111",
+    "name": "Ban phim co Demo v3",
+    "list_price": 1320000.0,
+    "standard_price": 700000,
+    "uom": "Units",
+    "qty_available": 20,
+    "env": "sandbox"
+  },
+  {
+    "id": 212,
+    "default_code": "SKU-112",
+    "name": "Man hinh 27in Demo v3",
+    "list_price": 5720000.0,
+    "standard_price": 3400000,
+    "uom": "Units",
+    "qty_available": 27,
+    "env": "sandbox"
+  },
+  {
+    "id": 213,
+    "default_code": "SKU-113",
+    "name": "May tinh xach tay Demo v4",
+    "list_price": 17250000.0,
+    "standard_price": 9000000,
+    "uom": "Units",
+    "qty_available": 34,
+    "env": "sandbox"
+  },
+  {
+    "id": 214,
+    "default_code": "SKU-114",
+    "name": "Chuot khong day Demo v4",
+    "list_price": 402499.99999999994,
+    "standard_price": 180000,
+    "uom": "Units",
+    "qty_available": 41,
+    "env": "sandbox"
+  },
+  {
+    "id": 215,
+    "default_code": "SKU-115",
+    "name": "Ban phim co Demo v4",
+    "list_price": 1380000.0,
+    "standard_price": 700000,
+    "uom": "Units",
+    "qty_available": 48,
+    "env": "sandbox"
+  },
+  {
+    "id": 216,
+    "default_code": "SKU-116",
+    "name": "Man hinh 27in Demo v4",
+    "list_price": 5980000.0,
+    "standard_price": 3400000,
+    "uom": "Units",
+    "qty_available": 5,
+    "env": "sandbox"
+  },
+  {
+    "id": 217,
+    "default_code": "SKU-117",
+    "name": "May tinh xach tay Demo v5",
+    "list_price": 18000000.0,
+    "standard_price": 9000000,
+    "uom": "Units",
+    "qty_available": 12,
+    "env": "sandbox"
+  },
+  {
+    "id": 218,
+    "default_code": "SKU-118",
+    "name": "Chuot khong day Demo v5",
+    "list_price": 420000.0,
+    "standard_price": 180000,
+    "uom": "Units",
+    "qty_available": 19,
+    "env": "sandbox"
+  },
+  {
+    "id": 219,
+    "default_code": "SKU-119",
+    "name": "Ban phim co Demo v5",
+    "list_price": 1440000.0,
+    "standard_price": 700000,
+    "uom": "Units",
+    "qty_available": 26,
+    "env": "sandbox"
+  },
+  {
+    "id": 220,
+    "default_code": "SKU-120",
+    "name": "Man hinh 27in Demo v5",
+    "list_price": 6240000.0,
+    "standard_price": 3400000,
+    "uom": "Units",
+    "qty_available": 33,
+    "env": "sandbox"
+  },
+  {
+    "id": 221,
+    "default_code": "SKU-121",
+    "name": "May tinh xach tay Demo v6",
+    "list_price": 18750000.0,
+    "standard_price": 9000000,
+    "uom": "Units",
+    "qty_available": 40,
+    "env": "sandbox"
+  },
+  {
+    "id": 222,
+    "default_code": "SKU-122",
+    "name": "Chuot khong day Demo v6",
+    "list_price": 437500.0,
+    "standard_price": 180000,
+    "uom": "Units",
+    "qty_available": 47,
+    "env": "sandbox"
+  },
+  {
+    "id": 223,
+    "default_code": "SKU-123",
+    "name": "Ban phim co Demo v6",
+    "list_price": 1500000.0,
+    "standard_price": 700000,
+    "uom": "Units",
+    "qty_available": 4,
+    "env": "sandbox"
+  },
+  {
+    "id": 224,
+    "default_code": "SKU-124",
+    "name": "Man hinh 27in Demo v6",
+    "list_price": 6500000.0,
+    "standard_price": 3400000,
+    "uom": "Units",
+    "qty_available": 11,
+    "env": "sandbox"
+  }
+]

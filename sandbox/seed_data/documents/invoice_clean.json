@@ -1,0 +1,28 @@
+{
+  "vendor_name": "NCC Demo Sao Mai",
+  "vendor_vat": "SB-VN00000101",
+  "vendor_email": "sales@demo-vendor1.example.com",
+  "invoice_ref": "INV-DEMO-0001",
+  "invoice_date": "2026-12-01",
+  "due_date": "2026-12-31",
+  "currency": "VND",
+  "lines": [
+    {
+      "description": "May tinh xach tay Demo v1",
+      "quantity": 2,
+      "unit_price": 15000000,
+      "tax_rate": 0.1,
+      "line_subtotal": 30000000
+    }
+  ],
+  "subtotal": 30000000,
+  "tax_total": 3000000,
+  "grand_total": 33000000,
+  "field_confidence": {
+    "invoice_ref": 0.99,
+    "invoice_date": 0.98,
+    "subtotal": 0.99,
+    "tax_total": 0.99,
+    "grand_total": 0.99
+  }
+}

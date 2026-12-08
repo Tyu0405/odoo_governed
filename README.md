@@ -1,0 +1,141 @@
+# odoo_governed
+
+**Governed MCP Server** — lớp trung gian duy nhất giữa AI Agent và ERP Odoo 19,
+để Agent có thể đọc dữ liệu và tạo chứng từ **ở chế độ nháp (draft)** một cách
+có kiểm soát, có audit và luôn cần con người duyệt trước khi hạch toán.
+
+## Dự án là gì
+
+Server này cung cấp 3 năng lực chính:
+
+- **Document-to-Draft:** hóa đơn đầu vào → Vendor Bill nháp; email/file RFQ →
+  Lead hoặc Quotation nháp trong Odoo. Pipeline có bóc tách có cấu trúc, kiểm
+  tra toán học (tổng dòng/subtotal/tổng cộng), đối chiếu đối tác/SKU và gắn cờ
+  khi cần triage — **chỉ tạo nháp, không bao giờ post/confirm**.
+- **Hybrid RAG có trích dẫn:** truy vấn tài liệu nội bộ (SOP, chính sách, hợp
+  đồng) bằng pgvector (vector HNSW + full-text search + RRF), bắt buộc trả về
+  citation tới nguồn, và áp **RBAC Security Trimming ngay tầng SQL** — chunk
+  vượt quyền không bao giờ rời khỏi database.
+- **Lớp MCP có guardrail:** pipeline mỗi lời gọi tool đi qua
+  auth → kill switch → policy → rate limit → tool → audit. Audit Log append-only
+  (partition theo tháng, tự động redact secret) và Kill Switch 3 mức
+  (per-tool / global read-only / full shutdown) fail-closed.
+
+## Nguyên tắc an toàn chính
+
+- **Không có tool nguy hiểm:** `post`, `confirm`, `unlink`, `payment`, gửi
+  email, `execute_kw` generic... bị cấm tuyệt đối ở cả tầng allowlist lẫn
+  registry — không có cách nào gọi được.
+- **Fail-closed:** mọi lỗi ở policy store, kill switch store hay config đều chặn
+  request thay vì cho qua.
+- **Tách `prod`/`sandbox` tuyệt đối:** startup handshake đối chiếu `APP_ENV`,
+  `EXPECTED_ODOO_DB` và marker `governed.env` trên Odoo; lệch một điều kiện là
+  `ENV_MISMATCH_FATAL` và thoát. `demo seed`/`demo reset` bị khóa cứng ngoài
+  sandbox (`APP_ENV=sandbox` + `PROD_LOCK` tắt + Odoo báo `sandbox`).
+- **Egress có kiểm soát:** `DATA_EGRESS_POLICY=local_only` chặn mọi outbound
+  tới domain LLM/embedding cloud; `cloud_zdr` chỉ cho endpoint đã khai báo.
+
+## Hiện trạng (Phase 0)
+
+Khung chạy được, lint/type/test xanh trên CI. Theo module trong
+`src/odoo_governed/`:
+
+- `config.py` — pydantic-settings: `APP_ENV`, `EXPECTED_ODOO_DB`,
+  `DATA_EGRESS_POLICY`, `PROD_LOCK`; không có default nào trỏ vào prod thật.
+- `server/` — FastMCP app 2 transport (`stdio`, `streamable-http` + `/healthz`),
+  `GovernedKernel` pipeline, tool contracts đầy đủ + `FORBIDDEN_TOOL_NAMES`,
+  handlers, ingestion job store.
+- `auth/` — Scoped API Key (lưu SHA-256, không plaintext), `CallerContext`,
+  admin key riêng.
+- `policy/` — engine đọc `policies/policy.yaml` (role × tool × env, field
+  redaction), rate limit 2 tier, kill switch 3 mức.
+- `audit/` — audit logger append-only + redactor che secret trước khi ghi.
+- `adapters/odoo/` — transport `Json2Transport` (httpx), `OdooAdapter`,
+  allowlist cứng model/method/field, `env_guard` startup handshake.
+- `rag/` — chunking, `EmbeddingProvider`, SQL hybrid retrieval
+  (HNSW + FTS + RRF + RBAC pre-filter), `CitationVerifier`.
+- `extract/` — schema `VendorBillExtraction`/`RfqExtraction` (Pydantic strict),
+  math check theo currency, scanner chống prompt injection.
+- `egress/` — `EgressFilter` thi hành `DATA_EGRESS_POLICY`.
+- `store/`, `db/` — Postgres stores (psycopg 3) + runner `migrations/*.sql`.
+- `cli/` — `odoo-gov`: `migrate`, `serve`, `keys`, `killswitch`, `demo`.
+
+Test: `tests/unit/` + `tests/safety/` (đặt tên theo mã `TC-SEC-*`, `TC-ENV-*`),
+chạy trên CI kèm job Postgres/pgvector thật.
+
+### Chưa làm / còn là stub
+
+- Kết nối **Odoo JSON-2 thật**: code transport đã có nhưng mới chạy với
+  `FakeOdooTransport`; các handler đối chiếu partner/SKU/tồn kho đang là stub.
+- **Retriever pgvector end-to-end**: SQL hybrid đã viết và có test trên PG thật,
+  nhưng `hybrid_rag_query` trong server chưa nối vào pipeline hoàn chỉnh.
+- `demo seed`/`demo reset` chưa ghi dữ liệu lên Odoo (chỉ có seed_data + khóa
+  an toàn).
+- **Extractor LLM thật chưa chọn**: hiện chỉ có `FakeExtractor` đọc fixture.
+- `LegacyTransport` (Odoo 17/18 XML-RPC) chỉ là placeholder.
+
+### Lộ trình ngắn
+
+- **Phase 1:** nối Odoo 19 JSON-2 thật trong sandbox, hoàn thiện pipeline RAG +
+  ingestion trên pgvector, `demo seed/reset` ghi dữ liệu lên Odoo sandbox.
+- **Phase 2:** chọn & tích hợp LLM extractor (tôn trọng `DATA_EGRESS_POLICY`),
+  audit export/archive, chuẩn bị deploy prod.
+- **Phase 3+:** hardening cho production, mở rộng transport cho phiên bản Odoo
+  cũ nếu cần.
+
+## Cấu trúc thư mục
+
+```text
+├── src/odoo_governed/
+│   ├── config.py          # pydantic-settings
+│   ├── server/            # FastMCP app, kernel pipeline, contracts, handlers, jobs
+│   ├── auth/              # Scoped API Key (SHA-256), CallerContext
+│   ├── policy/            # RBAC policy.yaml, rate limit, kill switch 3 mức
+│   ├── audit/             # append-only audit logger + secret redactor
+│   ├── adapters/odoo/     # Odoo 19 JSON-2 client, allowlist, env handshake
+│   ├── rag/               # chunk, EmbeddingProvider, hybrid retrieval, citations
+│   ├── extract/           # schema bóc tách, math check, anti-injection
+│   ├── egress/            # DATA_EGRESS_POLICY
+│   ├── store/, db/        # Postgres stores + migrations
+│   └── cli/               # odoo-gov CLI
+├── migrations/            # SQL thuần (psycopg 3)
+├── policies/policy.yaml   # ma trận role × tool × env
+├── deploy/                # Dockerfile, compose.sandbox.yml, compose.prod.yml,
+│                          # .env.sandbox.example, .env.prod.example
+├── sandbox/seed_data/     # dữ liệu giả lập 100% (partners, products, SOP, chứng từ mẫu)
+└── tests/                 # unit/ + safety/ (TC-SEC-*, TC-ENV-*)
+```
+
+## Chạy test & lint
+
+```bash
+uv sync
+uv run ruff check
+uv run ruff format --check
+uv run mypy
+uv run pytest              # bỏ qua test cần Postgres/Odoo thật
+uv run pytest -m postgres  # cần GOV_TEST_DATABASE_URL trỏ tới pgvector/pgvector:pg16
+```
+
+## Dựng sandbox
+
+```bash
+cp deploy/.env.sandbox.example deploy/.env.sandbox   # điền giá trị
+docker compose -f deploy/compose.sandbox.yml up -d
+uv run odoo-gov migrate
+uv run odoo-gov demo seed
+```
+
+Chạy MCP server:
+
+```bash
+uv run odoo-gov serve --transport stdio             # Claude Desktop / Cursor
+uv run odoo-gov serve --transport streamable-http   # automation / remote client
+```
+
+`demo seed` / `demo reset` bị khóa cứng: chỉ chạy khi `APP_ENV=sandbox`,
+`governed.env=sandbox` trên Odoo và không có `PROD_LOCK`.
+
+## Giấy phép
+
+MIT — xem [LICENSE](LICENSE).
