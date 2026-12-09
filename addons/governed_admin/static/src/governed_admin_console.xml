@@ -1,0 +1,641 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+
+<t t-name="governed_admin.Console">
+  <div class="oga-shell">
+    <!-- ================= Sidebar 228px ================= -->
+    <aside class="oga-sidebar">
+      <div class="oga-brand">
+        <svg class="oga-brand-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path fill="#1b6c80" d="M12 2l8 3v6c0 5-3.4 9.4-8 11-4.6-1.6-8-6-8-11V5l8-3zm0 3.1L6.5 7.2v4c0 3.9 2.5 7.3 5.5 8.5 3-1.2 5.5-4.6 5.5-8.5v-4L12 5.1z"/>
+          <path fill="#1b6c80" d="M12 8l4 1.4v3.2c0 2.4-1.7 4.7-4 5.5-2.3-.8-4-3.1-4-5.5V9.4L12 8z"/>
+        </svg>
+        <div>
+          <div class="oga-brand-name">odoo_governed</div>
+          <div class="oga-brand-sub">Admin Console</div>
+        </div>
+      </div>
+      <nav class="oga-nav" role="navigation">
+        <button type="button" class="oga-nav-item" t-att-class="{'oga-nav-item--active': state.screen==='overview'}"
+                t-on-click="() => this.go('overview')">
+          <span>Overview &amp; Kill Switch</span>
+          <span t-if="killSwitch.active.length" class="oga-dot oga-dot--warn"/>
+        </button>
+        <button type="button" class="oga-nav-item" t-att-class="{'oga-nav-item--active': state.screen==='audit'}"
+                t-on-click="() => this.go('audit')">
+          <span>Audit Log Viewer</span>
+          <span t-if="stats.deny or stats.kill_switch_blocked" class="oga-nav-count num">
+            <t t-esc="(stats.deny||0)+(stats.kill_switch_blocked||0)"/>
+          </span>
+        </button>
+        <button type="button" class="oga-nav-item" t-att-class="{'oga-nav-item--active': state.screen==='keys'}"
+                t-on-click="() => this.go('keys')">
+          <span>Scoped MCP API Keys</span>
+        </button>
+        <button type="button" class="oga-nav-item" t-att-class="{'oga-nav-item--active': state.screen==='egress'}"
+                t-on-click="() => this.go('egress')">
+          <span>AI Extractor &amp; Egress</span>
+        </button>
+      </nav>
+      <div class="oga-side-foot">
+        <div class="oga-foot-line">Odoo session · <span class="mono" t-esc="userName"/></div>
+        <div class="oga-foot-line" t-if="state.adminKeyFp">key_fp: <span class="mono" t-esc="state.adminKeyFp"/></div>
+        <div class="oga-foot-line">/healthz <t t-esc="state.checks.odoo and state.checks.db ? 'ok' : 'degraded'"/></div>
+      </div>
+    </aside>
+
+    <div class="oga-main">
+      <!-- ================= Top bar 48px ================= -->
+      <header class="oga-topbar">
+        <span class="oga-pill" t-att-class="envPillClass()">
+          <t t-esc="envLabel()"/> · <t t-esc="state.expectedDb || '—'"/>
+          <t t-if="state.prodLock"> · PROD_LOCK</t>
+        </span>
+        <div class="oga-conn">
+          <span class="oga-conn-item" title="Odoo 19 JSON-2">
+            <span class="oga-dot" t-att-class="state.checks.odoo ? 'oga-dot--pos' : 'oga-dot--neg'"/>
+            Odoo 19
+          </span>
+          <span class="oga-conn-item" title="PostgreSQL / pgvector">
+            <span class="oga-dot" t-att-class="state.checks.db ? 'oga-dot--pos' : 'oga-dot--neg'"/>
+            pgvector
+          </span>
+          <span class="oga-conn-item" title="OpenRouter ZDR">
+            <span class="oga-dot" t-att-class="state.checks.openrouter === 'zdr_ready' ? 'oga-dot--pos' : 'oga-dot--warn'"/>
+            <t t-esc="state.checks.openrouter === 'zdr_ready' ? 'ZDR Ready' : 'Blocked (local_only)'"/>
+          </span>
+        </div>
+        <button type="button" class="oga-pill" t-att-class="gateClass()" t-on-click="() => this.go('overview')">
+          <t t-esc="gateLabel()"/>
+        </button>
+      </header>
+
+      <!-- ================= Sheet ================= -->
+      <section class="oga-sheet">
+
+        <!-- ============ Screen 1: Overview & Kill Switch ============ -->
+        <div t-if="state.screen==='overview'" class="oga-screen">
+          <div class="oga-head">
+            <div>
+              <h1>Governance Overview</h1>
+              <p class="oga-sub" t-if="!state.overviewLoading" t-esc="headline()"/>
+            </div>
+            <div class="oga-head-actions">
+              <button t-if="canReset()" type="button" class="oga-btn" t-on-click="() => {state.resetModal = true}">
+                Reset Demo Sandbox (&lt;60s)
+              </button>
+              <span t-if="!canReset() and state.prodLock" class="oga-pill oga-pill--neg">
+                PROD_LOCK Enforced — Seed/Reset Disabled
+              </span>
+            </div>
+          </div>
+
+          <div t-if="state.overviewErr" class="oga-error">
+            <span t-esc="state.overviewErr"/>
+            <button type="button" class="oga-btn" t-on-click="loadOverview">Retry</button>
+          </div>
+          <div t-if="state.overviewLoading" class="oga-skel">Dang tai overview...</div>
+
+          <t t-if="!state.overviewLoading and !state.overviewErr">
+            <!-- Runtime / handshake strip -->
+            <div class="oga-card oga-strip">
+              <div class="oga-strip-cell">
+                <div class="oga-cell-title">ENV Handshake</div>
+                <div><t t-esc="state.env === '' ? '—' : 'Verified'"/></div>
+                <div class="oga-muted">APP_ENV=<t t-esc="state.env"/> · DB=<t t-esc="state.expectedDb"/></div>
+                <div class="oga-muted">svc_odoo_governed · Draft-Only ACL</div>
+              </div>
+              <div class="oga-strip-cell">
+                <div class="oga-cell-title">Odoo 19 JSON-2</div>
+                <div t-esc="state.checks.odoo ? 'Connected' : 'Unreachable'"/>
+              </div>
+              <div class="oga-strip-cell">
+                <div class="oga-cell-title">PostgreSQL + pgvector</div>
+                <div t-esc="state.checks.db ? 'Healthy' : 'Unreachable'"/>
+              </div>
+              <div class="oga-strip-cell">
+                <div class="oga-cell-title">Egress &amp; Extractor</div>
+                <div t-esc="state.checks.openrouter === 'zdr_ready' ? 'cloud_zdr · ZDR Locked' : 'local_only'"/>
+              </div>
+            </div>
+
+            <!-- KPI strip -->
+            <div class="oga-card oga-kpis">
+              <div class="oga-kpi"><div class="oga-kpi-n num" t-esc="stats.total || 0"/><div class="oga-kpi-t">Total MCP Calls (24h)</div></div>
+              <div class="oga-kpi"><div class="oga-kpi-n num" t-esc="stats.allow || 0"/><div class="oga-kpi-t">ALLOW</div></div>
+              <div class="oga-kpi"><div class="oga-kpi-n num" t-esc="stats.deny || 0"/><div class="oga-kpi-t">DENY (RBAC / Policy)</div></div>
+              <div class="oga-kpi"><div class="oga-kpi-n num" t-esc="stats.kill_switch_blocked || 0"/><div class="oga-kpi-t">KILL_SWITCH_BLOCKED</div></div>
+            </div>
+
+            <div class="oga-row-2col">
+              <!-- Kill Switch -->
+              <div class="oga-card oga-ks">
+                <div class="oga-ks-head">
+                  <h2>Kill Switch — 3 Levels</h2>
+                  <div class="oga-muted">Effect &lt;= 5s · Every change logged to audit_logs</div>
+                </div>
+
+                <div class="oga-ks-block">
+                  <div class="oga-ks-row">
+                    <div>
+                      <div class="oga-ks-name">Level 1 · GLOBAL_READ_ONLY</div>
+                      <div class="oga-muted">Chan toan bo Tier 1 Draft Write; giu nguyen Tier 0 Read.</div>
+                      <div class="oga-muted" t-if="flagEnabled('GLOBAL_READ_ONLY')">
+                        reason: <t t-esc="flagState('GLOBAL_READ_ONLY').reason"/> · by <t t-esc="flagState('GLOBAL_READ_ONLY').updated_by"/> · <t t-esc="fmtTs(flagState('GLOBAL_READ_ONLY').updated_at)"/>
+                      </div>
+                    </div>
+                    <button type="button" class="oga-btn"
+                            t-att-class="flagEnabled('GLOBAL_READ_ONLY') ? '' : 'oga-btn--primary'"
+                            t-on-click="() => this.openKs('GLOBAL_READ_ONLY', !this.flagEnabled('GLOBAL_READ_ONLY'), 'GLOBAL_READ_ONLY')">
+                      <t t-esc="flagEnabled('GLOBAL_READ_ONLY') ? 'Disable' : 'Enable'"/>
+                    </button>
+                  </div>
+                </div>
+
+                <div class="oga-ks-block">
+                  <div class="oga-ks-name">Level 2 · TOOL_DISABLE (per tool)</div>
+                  <div class="oga-muted">
+                    Tier 1 Draft-Only Write (<t t-esc="disabledCount('tier1_draft')"/> disabled)
+                  </div>
+                  <div class="oga-toolgrid">
+                    <div t-foreach="toolsByTier('tier1_draft')" t-as="t" t-key="t.name" class="oga-tool">
+                      <span class="mono" t-esc="t.name"/>
+                      <button type="button" class="oga-btn oga-btn--sm"
+                              t-on-click="() => this.openKs('TOOL_DISABLE:'+t.name, !t.disabled, 'TOOL_DISABLE:'+t.name)">
+                        <t t-esc="t.disabled ? 'Enable' : 'Disable'"/>
+                      </button>
+                    </div>
+                  </div>
+                  <div class="oga-muted">
+                    Tier 0 Read-Only (<t t-esc="disabledCount('tier0_read')"/> disabled)
+                  </div>
+                  <div class="oga-toolgrid">
+                    <div t-foreach="toolsByTier('tier0_read')" t-as="t" t-key="t.name" class="oga-tool">
+                      <span class="mono" t-esc="t.name"/>
+                      <button type="button" class="oga-btn oga-btn--sm"
+                              t-on-click="() => this.openKs('TOOL_DISABLE:'+t.name, !t.disabled, 'TOOL_DISABLE:'+t.name)">
+                        <t t-esc="t.disabled ? 'Enable' : 'Disable'"/>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="oga-ks-block oga-ks-block--danger">
+                  <div class="oga-ks-row">
+                    <div>
+                      <div class="oga-ks-name">Level 3 · FULL_SHUTDOWN</div>
+                      <div class="oga-muted">Ngat toan bo Tier 0 + Tier 1 ngay lap tuc; chi giu /healthz va Admin API.</div>
+                      <div class="oga-muted" t-if="flagEnabled('FULL_SHUTDOWN')">
+                        reason: <t t-esc="flagState('FULL_SHUTDOWN').reason"/> · by <t t-esc="flagState('FULL_SHUTDOWN').updated_by"/>
+                      </div>
+                    </div>
+                    <button type="button" class="oga-btn oga-btn--danger"
+                            t-on-click="() => this.openKs('FULL_SHUTDOWN', !this.flagEnabled('FULL_SHUTDOWN'), 'FULL_SHUTDOWN')">
+                      <t t-esc="flagEnabled('FULL_SHUTDOWN') ? 'Lift Full Shutdown' : 'Activate Full Shutdown'"/>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Chart + recent blocked -->
+              <div class="oga-col-side">
+                <div class="oga-card">
+                  <div class="oga-cell-title">Decision distribution (24h)</div>
+                  <div class="oga-chart">
+                    <div t-foreach="state.series" t-as="b" t-key="b.hour" class="oga-bar" t-att-title="chartBar(b).label">
+                      <div class="oga-bar-a" t-att-style="'height:'+chartBar(b).h+'%'">
+                        <div class="oga-bar-b" t-att-style="'height:'+(chartBar(b).h ? chartBar(b).bh*100/(chartBar(b).h||1) : 0)+'%'"/>
+                      </div>
+                    </div>
+                    <div t-if="!state.series.length" class="oga-muted">Khong co du lieu 24h.</div>
+                  </div>
+                </div>
+                <div class="oga-card">
+                  <div class="oga-cell-title">Recent blocked</div>
+                  <div t-foreach="state.recentBlocked" t-as="r" t-key="r.trace_id"
+                       class="oga-recent" t-on-click="() => this.jumpToAudit(r)">
+                    <span class="mono" t-esc="r.tool_name"/>
+                    <span class="oga-pill" t-att-class="decisionClass(r.policy_decision)" t-esc="r.policy_decision"/>
+                  </div>
+                  <div t-if="!state.recentBlocked.length" class="oga-muted">Khong co su kien bi chan.</div>
+                </div>
+              </div>
+            </div>
+          </t>
+        </div>
+
+        <!-- ============ Screen 2: Audit Log ============ -->
+        <div t-if="state.screen==='audit'" class="oga-screen">
+          <div class="oga-head">
+            <div>
+              <h1>Audit Log</h1>
+              <span class="oga-pill oga-pill--neutral">Append-Only · INSERT/SELECT Only</span>
+            </div>
+            <div class="oga-head-actions">
+              <button type="button" class="oga-btn oga-btn--primary" t-att-disabled="state.exporting"
+                      t-on-click="exportAudit">
+                <t t-esc="state.exporting ? 'Exporting...' : 'Export Cold Archive'"/>
+              </button>
+            </div>
+          </div>
+
+          <div class="oga-tabs" role="tablist">
+            <button type="button" role="tab" class="oga-tab" t-att-class="{'oga-tab--active': !audit.decision}"
+                    t-on-click="() => this.setAuditTab('')">All (<span class="num" t-esc="auditCount('')"/>)</button>
+            <button type="button" role="tab" class="oga-tab" t-att-class="{'oga-tab--active': audit.decision==='ALLOW'}"
+                    t-on-click="() => this.setAuditTab('ALLOW')">ALLOW (<span class="num" t-esc="auditCount('ALLOW')"/>)</button>
+            <button type="button" role="tab" class="oga-tab" t-att-class="{'oga-tab--active': audit.decision==='DENY'}"
+                    t-on-click="() => this.setAuditTab('DENY')">DENY (<span class="num" t-esc="auditCount('DENY')"/>)</button>
+            <button type="button" role="tab" class="oga-tab" t-att-class="{'oga-tab--active': audit.decision==='KILL_SWITCH_BLOCKED'}"
+                    t-on-click="() => this.setAuditTab('KILL_SWITCH_BLOCKED')">KILL_SWITCH_BLOCKED (<span class="num" t-esc="auditCount('KILL_SWITCH_BLOCKED')"/>)</button>
+          </div>
+
+          <div class="oga-toolbar">
+            <input class="oga-input" placeholder="Search trace_id or caller..." t-model="audit.q"
+                   t-on-keydown="(e) => e.key === 'Enter' ? this.loadAudit() : null"/>
+            <select class="oga-input" t-model="audit.range" t-on-change="loadAudit">
+              <option value="24h">Last 24 hours</option>
+              <option value="7d">Last 7 days</option>
+              <option value="30d">Last 30 days</option>
+              <option value="custom">Custom range</option>
+            </select>
+            <input t-if="audit.range==='custom'" type="datetime-local" class="oga-input" t-model="audit.customFrom" t-on-change="loadAudit"/>
+            <input t-if="audit.range==='custom'" type="datetime-local" class="oga-input" t-model="audit.customTo" t-on-change="loadAudit"/>
+            <select class="oga-input" t-model="audit.role" t-on-change="loadAudit">
+              <option value="">All roles</option>
+              <option t-foreach="auditRoles" t-as="r" t-key="r" t-att-value="r" t-esc="r"/>
+            </select>
+            <select class="oga-input" t-model="audit.tool" t-on-change="loadAudit">
+              <option value="">All tools</option>
+              <option t-foreach="state.tools" t-as="t" t-key="t.name" t-att-value="t.name" t-esc="t.name"/>
+              <option value="killswitch_update">killswitch_update</option>
+            </select>
+            <button type="button" class="oga-btn" t-on-click="loadAudit">Apply</button>
+            <button t-if="hasAuditFilters()" type="button" class="oga-btn" t-on-click="resetAuditFilters">Reset filters</button>
+            <span class="oga-muted num">Showing <t t-esc="audit.rows.length"/> of <t t-esc="audit.total"/></span>
+          </div>
+
+          <div t-if="audit.err" class="oga-error"><span t-esc="audit.err"/><button type="button" class="oga-btn" t-on-click="loadAudit">Retry</button></div>
+
+          <div class="oga-card oga-tablewrap">
+            <table class="oga-table">
+              <thead>
+                <tr>
+                  <th>Timestamp (UTC)</th><th>Trace ID</th><th>Caller &amp; Role</th>
+                  <th>Tool &amp; Tier</th><th>Decision</th><th>Odoo / Outcome</th><th class="r">Latency</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr t-foreach="audit.rows" t-as="r" t-key="r.trace_id"
+                    t-att-class="{'oga-row--active': state.drawer === r}"
+                    t-on-click="() => this.openDrawer(r)">
+                  <td><div class="num" t-esc="fmtTs(r.timestamp_utc)"/><div class="oga-faint" t-esc="fmtRel(r.timestamp_utc)"/></td>
+                  <td><span class="mono" t-esc="(r.trace_id||'').slice(0,18)"/><button type="button" class="oga-link" t-on-click.stop="() => this.copyText(r.trace_id)">copy</button></td>
+                  <td><div t-esc="r.caller_id"/><span class="oga-pill oga-pill--neutral" t-esc="r.caller_role"/></td>
+                  <td><div class="mono" t-esc="r.tool_name"/><div class="oga-faint" t-esc="r.tool_tier"/></td>
+                  <td><span class="oga-pill" t-att-class="decisionClass(r.policy_decision)" t-esc="r.policy_decision"/></td>
+                  <td t-esc="auditOutcome(r)"/>
+                  <td class="r num" t-esc="r.latency_ms != null ? r.latency_ms + ' ms' : '—'"/>
+                </tr>
+                <tr t-if="!audit.loading and !audit.rows.length">
+                  <td colspan="7" class="oga-muted">No audit events match the active filters.</td>
+                </tr>
+                <tr t-if="audit.loading"><td colspan="7" class="oga-muted">Dang tai...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- ============ Screen 3: Scoped MCP API Keys ============ -->
+        <div t-if="state.screen==='keys'" class="oga-screen">
+          <div class="oga-head">
+            <div>
+              <h1>Scoped MCP API Keys</h1>
+              <p class="oga-sub">Scoped per caller &amp; role · Database stores SHA-256 hash only.</p>
+            </div>
+            <div class="oga-head-actions">
+              <button type="button" class="oga-btn oga-btn--primary" t-on-click="() => {state.newKey = 'form'}">
+                Create API Key
+              </button>
+            </div>
+          </div>
+
+          <div class="oga-tabs" role="tablist">
+            <button type="button" class="oga-tab" t-att-class="{'oga-tab--active': keysTab==='active'}" t-on-click="() => {state.keysTab='active'}">Active</button>
+            <button type="button" class="oga-tab" t-att-class="{'oga-tab--active': keysTab==='revoked'}" t-on-click="() => {state.keysTab='revoked'}">Revoked &amp; Expired</button>
+            <button type="button" class="oga-tab" t-att-class="{'oga-tab--active': keysTab==='all'}" t-on-click="() => {state.keysTab='all'}">All</button>
+            <input class="oga-input oga-input--inline" placeholder="Search caller_id / role" t-model="state.keysQ"/>
+          </div>
+
+          <div t-if="keysErr" class="oga-error"><span t-esc="keysErr"/><button type="button" class="oga-btn" t-on-click="loadKeys">Retry</button></div>
+
+          <div class="oga-card oga-tablewrap">
+            <table class="oga-table">
+              <thead><tr><th>Caller ID</th><th>Role</th><th>Key Fingerprint</th><th>Created</th><th>Expires</th><th>Status</th><th>Action</th></tr></thead>
+              <tbody>
+                <tr t-foreach="filteredKeys()" t-as="k" t-key="k.key_id">
+                  <td><div t-esc="k.caller_id"/><div class="oga-faint mono" t-esc="(k.key_id||'').slice(0,16)"/></td>
+                  <td><span class="oga-pill oga-pill--neutral" t-esc="k.caller_role"/></td>
+                  <td class="mono" t-esc="'sha256:' + (k.key_sha256_prefix || '')"/>
+                  <td t-esc="fmtDate(k.created_at)"/>
+                  <td t-esc="k.expires_at ? fmtDate(k.expires_at) : 'Never'"/>
+                  <td><span class="oga-pill" t-att-class="keyStatus(k)==='Active' ? 'oga-pill--pos' : (keyStatus(k)==='Expired' ? 'oga-pill--neutral' : 'oga-pill--neg')" t-esc="keyStatus(k)"/></td>
+                  <td>
+                    <button t-if="keyStatus(k)==='Active'" type="button" class="oga-btn oga-btn--sm oga-btn--danger"
+                            t-on-click="() => {state.revokeKeyId = k.key_id}">Revoke</button>
+                    <span t-else="" class="oga-faint">—</span>
+                  </td>
+                </tr>
+                <tr t-if="!filteredKeys().length"><td colspan="7" class="oga-muted">Khong co key nao khop bo loc.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Odoo Key Map: user_odoo_credentials -->
+          <div class="oga-head oga-head--sub">
+            <div>
+              <h2>Odoo Key Map (user_odoo_credentials)</h2>
+              <p class="oga-sub">Gan API key Odoo that vao scoped key · write-only · expires_at bat buoc.</p>
+            </div>
+          </div>
+          <div class="oga-card oga-tablewrap">
+            <table class="oga-table">
+              <thead><tr><th>Scoped Key</th><th>Odoo Login</th><th>UID</th><th>API Key (masked)</th><th>Expires</th><th>Status</th><th>Action</th></tr></thead>
+              <tbody>
+                <tr t-foreach="state.creds" t-as="c" t-key="c.scoped_key_id">
+                  <td class="mono" t-esc="(c.scoped_key_id||'').slice(0,20)"/>
+                  <td t-esc="c.odoo_login"/>
+                  <td class="num" t-esc="c.odoo_uid"/>
+                  <td class="mono" t-esc="c.api_key_masked"/>
+                  <td t-esc="fmtDate(c.expires_at)"/>
+                  <td><span class="oga-pill" t-att-class="c.is_expired ? 'oga-pill--neg' : 'oga-pill--pos'" t-esc="c.is_expired ? 'Expired' : 'Active'"/></td>
+                  <td><button type="button" class="oga-btn oga-btn--sm oga-btn--danger"
+                              t-on-click="() => {state.revokeCredId = c.scoped_key_id}">Revoke</button></td>
+                </tr>
+                <tr t-if="!state.creds.length"><td colspan="7" class="oga-muted">Chua co credential nao.</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="oga-card oga-form">
+            <div class="oga-cell-title">Attach / rotate Odoo credential</div>
+            <div class="oga-formrow">
+              <label>Scoped key</label>
+              <select class="oga-input" t-model="attach.scoped_key_id">
+                <option value="">— chon scoped key dang active —</option>
+                <option t-foreach="activeKeys()" t-as="k" t-key="k.key_id" t-att-value="k.key_id" t-esc="k.caller_id + ' (' + (k.key_id||'').slice(0,12) + ')'"/>
+              </select>
+            </div>
+            <div class="oga-formrow">
+              <label>Odoo login</label>
+              <input class="oga-input" t-model="attach.odoo_login" placeholder="vd: nguyen.van.a"/>
+            </div>
+            <div class="oga-formrow">
+              <label>Odoo UID</label>
+              <input class="oga-input" type="number" min="1" t-model="attach.odoo_uid"/>
+            </div>
+            <div class="oga-formrow">
+              <label>Odoo API key (write-only)</label>
+              <input class="oga-input" type="password" autocomplete="new-password" spellcheck="false" t-model="attach.odoo_api_key" placeholder="Khong bao gio hien lai sau khi luu"/>
+            </div>
+            <div class="oga-formrow">
+              <label>expires_at (bat buoc)</label>
+              <input class="oga-input" type="datetime-local" t-model="attach.expires_at"/>
+            </div>
+            <button type="button" class="oga-btn oga-btn--primary" t-att-disabled="!attachReady() or attach.busy" t-on-click="doAttachCred">
+              Attach credential
+            </button>
+          </div>
+        </div>
+
+        <!-- ============ Screen 4: AI Extractor & Egress ============ -->
+        <div t-if="state.screen==='egress'" class="oga-screen">
+          <div class="oga-head">
+            <div><h1>AI Extractor &amp; Egress</h1></div>
+          </div>
+          <div t-if="state.egressErr" class="oga-error"><span t-esc="state.egressErr"/><button type="button" class="oga-btn" t-on-click="loadEgress">Retry</button></div>
+          <div t-if="state.egressLoading" class="oga-skel">Dang tai cau hinh...</div>
+
+          <t t-if="state.egress and !state.egressLoading">
+            <div class="oga-settings">
+              <div class="oga-settings-desc">
+                <h2>Data Egress Policy</h2>
+                <p class="oga-muted">EgressFilter chan/mo outbound toi domain LLM/Embedding cloud.</p>
+                <div class="oga-card oga-mini">
+                  <div class="oga-cell-title">Current</div>
+                  <div>Active Mode: <span class="mono" t-esc="state.egress.data_egress_policy"/></div>
+                  <div>Outbound Cloud LLM: <t t-esc="state.egress.data_egress_policy === 'cloud_zdr' ? 'ZDR only' : 'blocked'"/></div>
+                  <div>Embedding Mode: <t t-esc="state.egress.data_egress_policy === 'cloud_zdr' ? 'cloud (ZDR)' : 'local bge-m3'"/></div>
+                  <div class="oga-faint" t-if="state.egress.updated_at">Updated: <t t-esc="fmtTs(state.egress.updated_at)"/> · by <t t-esc="state.egress.updated_by"/></div>
+                </div>
+              </div>
+              <div class="oga-settings-panel">
+                <label class="oga-radio" t-att-class="{'oga-radio--on': egressForm.policy==='local_only'}">
+                  <input type="radio" name="egress" value="local_only" t-model="egressForm.policy"/>
+                  <span>
+                    <strong>local_only</strong> — Zero Outbound (mac dinh cho PRODUCTION).
+                    Chan 100% request outbound toi domain LLM/embedding cloud; embedding local.
+                  </span>
+                </label>
+                <label class="oga-radio" t-att-class="{'oga-radio--on': egressForm.policy==='cloud_zdr'}">
+                  <input type="radio" name="egress" value="cloud_zdr" t-model="egressForm.policy"/>
+                  <span>
+                    <strong>cloud_zdr</strong> — Verified ZDR endpoints only.
+                    Chi mo endpoint OpenRouter voi provider.zdr=true + data_collection=deny; redactor chay truoc khi roi server.
+                  </span>
+                </label>
+
+                <div class="oga-cell-title" style="margin-top:16px">EXTRACTOR_MODEL</div>
+                <select class="oga-input" t-model="egressForm.model">
+                  <option t-foreach="modelOptions()" t-as="m" t-key="m" t-att-value="m" t-esc="m"/>
+                </select>
+                <div t-if="state.egress.data_egress_policy==='local_only'" class="oga-note">
+                  Outbound cloud calls are currently blocked by DATA_EGRESS_POLICY=local_only.
+                  Settings below are preserved for when cloud_zdr is enabled.
+                </div>
+
+                <div class="oga-cell-title" style="margin-top:16px">ZDR Guardrails (Hard-Enforced in Backend)</div>
+                <div class="oga-lockline">&#x1f512; provider.zdr = true — chi dinh tuyen toi provider cam ket Zero Data Retention</div>
+                <div class="oga-lockline">&#x1f512; provider.data_collection = "deny" — tu choi luu prompt / training</div>
+
+                <div class="oga-cell-title" style="margin-top:16px">OPENROUTER_API_KEY (write-only)</div>
+                <div class="oga-muted">
+                  Hien tai: <span class="mono" t-esc="state.egress.openrouter_key_masked || '(chua dat)'"/>
+                  · Encrypted via .env MASTER_KEY
+                  <t t-if="state.egress.openrouter_key_updated_at"> · Last updated: <t t-esc="fmtTs(state.egress.openrouter_key_updated_at)"/> UTC</t>
+                </div>
+                <input class="oga-input" type="password" autocomplete="new-password" spellcheck="false"
+                       placeholder="Enter new OpenRouter API key to replace..." t-model="egressForm.newKey"/>
+                <div class="oga-formrow-inline">
+                  <button type="button" class="oga-btn" t-att-disabled="zdrLoading" t-on-click="testZdr">
+                    <t t-esc="zdrLoading ? 'Testing...' : 'Test ZDR Connection'"/>
+                  </button>
+                  <button type="button" class="oga-btn oga-btn--primary" t-att-disabled="savingEgress" t-on-click="saveEgress">Save Policy</button>
+                </div>
+                <div t-if="state.zdr" class="oga-note" t-att-class="state.zdr.ok ? 'oga-note--ok' : 'oga-note--err'">
+                  <t t-if="state.zdr.ok">
+                    ZDR Verified · <t t-esc="state.zdr.latency_ms"/> ms · provider.zdr=true · data_collection=deny · <t t-esc="state.zdr.model"/>
+                  </t>
+                  <t t-else="" t-esc="state.zdr.error || 'ZDR test failed'"/>
+                </div>
+              </div>
+            </div>
+          </t>
+        </div>
+      </section>
+    </div>
+
+    <!-- ================= Audit detail drawer ================= -->
+    <div t-if="state.drawer" class="oga-overlay" t-on-click="() => {state.drawer = null}">
+      <aside class="oga-drawer" role="dialog" aria-modal="true" t-on-click.stop="() => {}">
+        <div class="oga-drawer-head">
+          <div>
+            <div class="mono" t-esc="state.drawer.trace_id"/>
+            <button type="button" class="oga-link" t-on-click="() => this.copyText(state.drawer.trace_id)">Copy</button>
+          </div>
+          <button type="button" class="oga-btn" t-on-click="() => {state.drawer = null}">X</button>
+        </div>
+        <div class="oga-drawer-body">
+          <div class="oga-line"><span class="oga-pill" t-att-class="decisionClass(state.drawer.policy_decision)" t-esc="state.drawer.policy_decision"/>
+            <span class="oga-pill" t-att-class="envPillClass()" t-esc="envLabel()"/></div>
+          <div class="oga-kv"><span>timestamp_utc</span><span class="num" t-esc="fmtTs(state.drawer.timestamp_utc)"/></div>
+          <div class="oga-kv"><span>status</span><span t-esc="state.drawer.status || '—'"/></div>
+          <div class="oga-kv" t-if="state.drawer.error_code"><span>error_code</span><span class="mono" t-esc="state.drawer.error_code"/></div>
+          <div class="oga-kv" t-if="state.drawer.deny_reason"><span>deny_reason</span><span t-esc="state.drawer.deny_reason"/></div>
+
+          <div class="oga-cell-title">Caller &amp; Tool</div>
+          <div class="oga-kv"><span>caller_id</span><span t-esc="state.drawer.caller_id"/></div>
+          <div class="oga-kv"><span>caller_role</span><span t-esc="state.drawer.caller_role"/></div>
+          <div class="oga-kv"><span>tool_name</span><span class="mono" t-esc="state.drawer.tool_name"/></div>
+          <div class="oga-kv"><span>tool_tier</span><span t-esc="state.drawer.tool_tier"/></div>
+          <div class="oga-kv"><span>egress_provider</span><span t-esc="state.drawer.egress_provider || '—'"/></div>
+          <div class="oga-kv"><span>latency_ms</span><span class="num" t-esc="state.drawer.latency_ms"/></div>
+          <div class="oga-kv"><span>input_sha256</span><span class="mono" t-esc="(state.drawer.input_sha256||'').slice(0,24)"/></div>
+
+          <t t-if="state.drawer.odoo_model">
+            <div class="oga-cell-title">Odoo record</div>
+            <div class="oga-kv"><span>model#id</span><span class="mono" t-esc="state.drawer.odoo_model + '#' + state.drawer.odoo_record_id"/> (draft)</div>
+          </t>
+
+          <div class="oga-cell-title">sanitized_args</div>
+          <pre class="oga-code" t-esc="JSON.stringify(state.drawer.sanitized_args, null, 2)"/>
+
+          <t t-if="state.drawer.citations_used and state.drawer.citations_used.length">
+            <div class="oga-cell-title">citations_used</div>
+            <div t-foreach="state.drawer.citations_used" t-as="c" t-key="c_index" class="mono oga-cite" t-esc="typeof c === 'string' ? c : JSON.stringify(c)"/>
+          </t>
+        </div>
+      </aside>
+    </div>
+
+    <!-- ================= Kill Switch reason modal ================= -->
+    <div t-if="state.ksModal" class="oga-overlay" t-on-click="() => {state.ksModal = null}">
+      <div class="oga-modal" role="dialog" aria-modal="true" t-on-click.stop="() => {}">
+        <h2 t-esc="(state.ksModal.enable ? 'Enable' : 'Disable') + ' ' + state.ksModal.flagKey"/>
+        <p class="oga-muted">Mandatory audit reason — moi thay doi ghi vao audit_logs.</p>
+        <input class="oga-input" placeholder="Reason (toi thieu 5 ky tu)" t-model="ksModal.reason"/>
+        <div class="oga-chips">
+          <button t-foreach="suggestions" t-as="s" t-key="s" type="button" class="oga-chip"
+                  t-on-click="() => {state.ksModal.reason = s}" t-esc="s"/>
+        </div>
+        <div class="oga-modal-foot">
+          <button type="button" class="oga-btn" t-on-click="() => {state.ksModal = null}">Cancel</button>
+          <button type="button" class="oga-btn oga-btn--primary" t-att-disabled="!confirmKs()" t-on-click="doKs">Confirm</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= Reset sandbox modal ================= -->
+    <div t-if="state.resetModal" class="oga-overlay" t-on-click="() => {state.resetModal = false}">
+      <div class="oga-modal" role="dialog" aria-modal="true" t-on-click.stop="() => {}">
+        <h2>Reset Demo Sandbox</h2>
+        <p class="oga-muted">Xoa du lieu AI tren <span class="mono" t-esc="state.expectedDb"/> va re-seed sandbox/seed_data (~4-60s). Chi chay duoc tren sandbox.</p>
+        <div class="oga-modal-foot">
+          <button type="button" class="oga-btn" t-on-click="() => {state.resetModal = false}">Cancel</button>
+          <button type="button" class="oga-btn oga-btn--danger" t-att-disabled="state.resetRunning" t-on-click="doReset">
+            <t t-esc="state.resetRunning ? 'Resetting...' : 'Reset now'"/>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= Revoke key modal ================= -->
+    <div t-if="state.revokeKeyId" class="oga-overlay" t-on-click="() => {state.revokeKeyId = ''}">
+      <div class="oga-modal" role="dialog" aria-modal="true" t-on-click.stop="() => {}">
+        <h2>Revoke API key</h2>
+        <p class="oga-muted">Thu hoi tuc thi key <span class="mono" t-esc="state.revokeKeyId"/> + ghi audit log.</p>
+        <div class="oga-modal-foot">
+          <button type="button" class="oga-btn" t-on-click="() => {state.revokeKeyId = ''}">Cancel</button>
+          <button type="button" class="oga-btn oga-btn--danger" t-on-click="doRevokeKey">Revoke</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= Revoke credential modal ================= -->
+    <div t-if="state.revokeCredId" class="oga-overlay" t-on-click="() => {state.revokeCredId = ''}">
+      <div class="oga-modal" role="dialog" aria-modal="true" t-on-click.stop="() => {}">
+        <h2>Revoke Odoo credential</h2>
+        <p class="oga-muted">Xoa credential cua scoped key <span class="mono" t-esc="state.revokeCredId"/> — pf_* fail-closed ngay sau do.</p>
+        <div class="oga-modal-foot">
+          <button type="button" class="oga-btn" t-on-click="() => {state.revokeCredId = ''}">Cancel</button>
+          <button type="button" class="oga-btn oga-btn--danger" t-on-click="doRevokeCred">Revoke</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= Create API key modal (2 buoc) ================= -->
+    <div t-if="state.newKey" class="oga-overlay">
+      <div class="oga-modal" role="dialog" aria-modal="true">
+        <!-- buoc 1 -->
+        <t t-if="state.newKey === 'form'">
+          <h2>Create Scoped API Key</h2>
+          <div class="oga-formrow"><label>Caller ID (slug)</label>
+            <input class="oga-input" placeholder="client-team-purpose" t-model="createKey.callerId"/></div>
+          <div class="oga-formrow"><label>Caller Role</label>
+            <select class="oga-input" t-model="createKey.role">
+              <option t-foreach="roles" t-as="r" t-key="r" t-att-value="r" t-esc="r"/>
+            </select>
+            <div class="oga-muted" t-if="rolePreview()" t-esc="rolePreview()"/></div>
+          <div class="oga-formrow"><label>Expiration</label>
+            <select class="oga-input" t-model="createKey.expiry">
+              <option value="30">30 days</option>
+              <option value="90">90 days (khuyen nghi)</option>
+              <option value="180">180 days</option>
+              <option value="custom">Custom date</option>
+            </select>
+            <input t-if="createKey.expiry==='custom'" type="datetime-local" class="oga-input" t-model="createKey.customDate"/></div>
+          <div class="oga-modal-foot">
+            <button type="button" class="oga-btn" t-on-click="closeCreateKey">Cancel</button>
+            <button type="button" class="oga-btn oga-btn--primary"
+                    t-att-disabled="!createKey.callerId.trim() or state.savingKey" t-on-click="doCreateKey">
+              Generate Scoped Key
+            </button>
+          </div>
+        </t>
+        <!-- buoc 2: plaintext dung 1 lan -->
+        <t t-else="">
+          <h2>Save this key now</h2>
+          <div class="oga-note oga-note--warn">
+            It will never be shown again. Only its SHA-256 hash is stored in PostgreSQL (api_keys).
+          </div>
+          <div class="oga-keyrow">
+            <input class="oga-input mono" readonly="readonly" t-att-value="state.newKey.plaintext_key"/>
+            <button type="button" class="oga-btn" t-on-click="() => this.copyText(state.newKey.plaintext_key)">Copy Key</button>
+          </div>
+          <div class="oga-muted mono">sha256:<t t-esc="state.newKey.key_sha256"/></div>
+          <label class="oga-ack">
+            <input type="checkbox" t-model="state.keyAck"/>
+            I have copied and stored this API key securely
+          </label>
+          <div class="oga-modal-foot">
+            <button type="button" class="oga-btn oga-btn--primary" t-att-disabled="!state.keyAck" t-on-click="closeCreateKey">
+              Done &amp; Close
+            </button>
+          </div>
+        </t>
+      </div>
+    </div>
+  </div>
+</t>
+
+</templates>

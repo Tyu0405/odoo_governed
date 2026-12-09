@@ -1,0 +1,339 @@
+// Governed Admin Console - Framed Sheet (Light Enterprise), token theo
+// docs/UI-SPEC.md; style hai hoa voi Odoo (khung L chiem toan be mat
+// client action, mau chi cho trang thai / action chinh).
+
+.oga-shell {
+  --ground: #f5f7f9;
+  --surface: #ffffff;
+  --raised: #f4f6f8;
+  --active: #e7ecf0;
+  --border: #e4e8ec;
+  --rule: #eff2f5;
+  --control: #c9d0d6;
+  --text: #131416;
+  --muted: #525860;
+  --faint: #646b73;
+  --primary: #131416;
+  --accent: #1b6c80;
+  --positive: #1e7b4f;
+  --pill-positive-bg: #dcfae5;
+  --pill-positive-ink: #04250e;
+  --warning-ink: #92400e;
+  --pill-warning-bg: #fffbeb;
+  --pill-warning-border: #fde68a;
+  --negative: #c4242a;
+  --pill-negative-bg: #ffedea;
+  --pill-negative-ink: #831c1e;
+  --pill-negative-border: #f5c2c0;
+  --pill-neutral-bg: #ebedee;
+  --pill-neutral-ink: #353736;
+
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
+  width: 100%;
+  background: var(--ground);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 20px;
+  overflow: hidden;
+
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+  .num { font-variant-numeric: tabular-nums; }
+  .oga-muted { color: var(--muted); font-size: 12px; }
+  .oga-faint { color: var(--faint); font-size: 12px; }
+  .r { text-align: right; }
+  h1 { font-size: 22px; font-weight: 600; line-height: 28px; letter-spacing: -0.015em; margin: 0 0 4px; }
+  h2 { font-size: 16px; font-weight: 600; line-height: 22px; margin: 0 0 8px; }
+
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  // ---------- chrome ----------
+  .oga-sidebar {
+    width: 228px;
+    flex: 0 0 228px;
+    display: flex;
+    flex-direction: column;
+    background: var(--ground);
+  }
+  .oga-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 16px;
+  }
+  .oga-brand-icon { width: 28px; height: 28px; }
+  .oga-brand-name { font-weight: 600; }
+  .oga-brand-sub { font-size: 12px; color: var(--muted); }
+  .oga-nav { flex: 1; padding: 4px 8px; display: flex; flex-direction: column; gap: 2px; }
+  .oga-nav-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    text-align: left;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text);
+    cursor: pointer;
+    &:hover { background: var(--raised); }
+    &--active { background: var(--active); font-weight: 500; }
+  }
+  .oga-nav-count {
+    background: var(--pill-neutral-bg);
+    color: var(--pill-neutral-ink);
+    border-radius: 10px;
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  .oga-side-foot {
+    padding: 12px 16px;
+    border-top: 1px solid var(--rule);
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .oga-foot-line { padding: 2px 0; }
+
+  .oga-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .oga-topbar {
+    height: 48px;
+    flex: 0 0 48px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 0 16px;
+    background: var(--ground);
+  }
+  .oga-conn { display: flex; gap: 14px; flex: 1; justify-content: center; }
+  .oga-conn-item { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .oga-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: var(--control); }
+  .oga-dot--pos { background: var(--positive); }
+  .oga-dot--neg { background: var(--negative); }
+  .oga-dot--warn { background: #d97706; }
+
+  .oga-sheet {
+    flex: 1;
+    margin: 0 8px 8px 0;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    overflow: auto;
+  }
+  .oga-screen { padding: 24px; max-width: 1400px; }
+
+  // ---------- atoms ----------
+  .oga-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border-radius: 999px;
+    padding: 2px 10px;
+    font-size: 12px;
+    font-weight: 500;
+    border: 1px solid transparent;
+    cursor: default;
+    white-space: nowrap;
+  }
+  button.oga-pill { cursor: pointer; background: none; }
+  .oga-pill--pos { background: var(--pill-positive-bg); color: var(--pill-positive-ink); }
+  .oga-pill--neg { background: var(--pill-negative-bg); color: var(--pill-negative-ink); border-color: var(--pill-negative-border); }
+  .oga-pill--warn { background: var(--pill-warning-bg); color: var(--warning-ink); border-color: var(--pill-warning-border); }
+  .oga-pill--neutral { background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); }
+
+  .oga-btn {
+    height: 32px;
+    padding: 0 12px;
+    border: 1px solid var(--control);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
+    &:hover:not(:disabled) { background: var(--raised); }
+    &:disabled { opacity: 0.55; cursor: not-allowed; }
+    &--primary { background: var(--primary); border-color: var(--primary); color: #fff;
+      &:hover:not(:disabled) { background: #292d32; } }
+    &--danger { border-color: var(--negative); color: var(--negative);
+      &:hover:not(:disabled) { background: var(--pill-negative-bg); } }
+    &--sm { height: 24px; padding: 0 8px; font-size: 12px; }
+  }
+  .oga-link {
+    border: 0;
+    background: none;
+    color: var(--accent);
+    cursor: pointer;
+    font-size: 12px;
+    padding: 0 4px;
+  }
+  .oga-input {
+    height: 32px;
+    padding: 0 10px;
+    border: 1px solid var(--control);
+    border-radius: 6px;
+    background: var(--surface);
+    color: var(--text);
+    min-width: 0;
+    &--inline { margin-left: auto; }
+  }
+  .oga-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 16px;
+  }
+  .oga-cell-title { font-size: 12px; font-weight: 500; color: var(--muted); margin-bottom: 6px; }
+  .oga-error {
+    display: flex; align-items: center; gap: 12px;
+    border: 1px solid var(--pill-negative-border);
+    background: var(--pill-negative-bg);
+    color: var(--pill-negative-ink);
+    border-radius: 8px; padding: 10px 14px; margin-bottom: 16px;
+  }
+  .oga-skel { padding: 24px; color: var(--faint); }
+  .oga-note {
+    margin-top: 10px; padding: 8px 12px; border-radius: 6px; font-size: 13px;
+    background: var(--raised); color: var(--muted); border: 1px solid var(--border);
+    &--warn { background: var(--pill-warning-bg); color: var(--warning-ink); border-color: var(--pill-warning-border); }
+    &--ok { background: var(--pill-positive-bg); color: var(--pill-positive-ink); }
+    &--err { background: var(--pill-negative-bg); color: var(--pill-negative-ink); border-color: var(--pill-negative-border); }
+  }
+  .oga-lockline { font-size: 13px; color: var(--muted); padding: 3px 0; }
+
+  // ---------- overview ----------
+  .oga-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; margin-bottom: 16px; }
+  .oga-head--sub { margin-top: 24px; }
+  .oga-head-actions { display: flex; gap: 8px; align-items: center; }
+  .oga-sub { color: var(--muted); margin: 0; }
+  .oga-strip { display: flex; padding: 0; margin-bottom: 16px; overflow: hidden; }
+  .oga-strip-cell {
+    flex: 1; padding: 12px 16px;
+    & + & { border-left: 1px solid var(--rule); }
+    &:first-child { flex: 1.6; }
+  }
+  .oga-kpis { display: flex; padding: 0; margin-bottom: 16px; overflow: hidden; }
+  .oga-kpi {
+    flex: 1; padding: 14px 16px;
+    & + & { border-left: 1px solid var(--rule); }
+  }
+  .oga-kpi-n { font-size: 28px; line-height: 34px; }
+  .oga-kpi-t { font-size: 12px; font-weight: 500; color: var(--muted); }
+  .oga-row-2col { display: grid; grid-template-columns: 2fr 1fr; gap: 24px; align-items: start; }
+  .oga-col-side { display: flex; flex-direction: column; gap: 16px; }
+  .oga-ks-head { margin-bottom: 12px; }
+  .oga-ks-block { border-top: 1px solid var(--rule); padding: 14px 0;
+    &--danger { border: 1px solid var(--pill-negative-border); border-radius: 8px; padding: 14px; background: #fffafa; }
+  }
+  .oga-ks-row { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+  .oga-ks-name { font-weight: 600; margin-bottom: 2px; }
+  .oga-toolgrid { display: grid; grid-template-columns: 1fr; gap: 4px; margin: 8px 0 14px; }
+  .oga-tool {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 4px 8px; border: 1px solid var(--rule); border-radius: 6px;
+  }
+  .oga-chart { display: flex; align-items: flex-end; gap: 3px; height: 110px; }
+  .oga-bar { flex: 1; height: 100%; display: flex; align-items: flex-end; }
+  .oga-bar-a { width: 100%; background: var(--accent); border-radius: 2px 2px 0 0; display: flex; flex-direction: column; justify-content: flex-end; }
+  .oga-bar-b { width: 100%; background: var(--negative); border-radius: 2px 2px 0 0; }
+  .oga-recent {
+    display: flex; justify-content: space-between; align-items: center; gap: 8px;
+    padding: 6px 0; border-top: 1px solid var(--rule); cursor: pointer;
+    &:hover { background: var(--raised); }
+  }
+
+  // ---------- audit ----------
+  .oga-tabs { display: flex; gap: 16px; border-bottom: 1px solid var(--border); margin-bottom: 12px; align-items: center; }
+  .oga-tab {
+    border: 0; background: none; padding: 8px 2px; cursor: pointer; color: var(--muted);
+    border-bottom: 2px solid transparent; margin-bottom: -1px;
+    &--active { color: var(--text); border-bottom-color: var(--accent); font-weight: 500; }
+  }
+  .oga-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .oga-tablewrap { padding: 0; overflow: auto; }
+  .oga-table {
+    width: 100%; border-collapse: collapse; font-size: 14px;
+    th {
+      text-align: left; font-size: 12px; font-weight: 500; color: var(--muted);
+      padding: 10px 12px; border-bottom: 1px solid var(--border); white-space: nowrap;
+    }
+    td { padding: 8px 12px; border-bottom: 1px solid var(--rule); vertical-align: top; }
+    tbody tr { cursor: pointer; }
+    tbody tr:hover { background: var(--raised); }
+    .oga-row--active { background: var(--active); }
+    th.r, td.r { text-align: right; }
+  }
+
+  // ---------- drawer / modal ----------
+  .oga-overlay {
+    position: fixed; inset: 0; background: rgba(19, 20, 22, 0.32);
+    display: flex; justify-content: flex-end; z-index: 1050;
+  }
+  .oga-drawer {
+    width: 520px; max-width: 100vw; background: var(--surface); height: 100%;
+    display: flex; flex-direction: column;
+    box-shadow: 0 12px 32px rgba(19, 20, 22, 0.12), 0 2px 6px rgba(19, 20, 22, 0.06);
+  }
+  .oga-drawer-head {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 14px 16px; border-bottom: 1px solid var(--border);
+  }
+  .oga-drawer-body { padding: 16px; overflow: auto; }
+  .oga-line { display: flex; gap: 8px; margin-bottom: 10px; }
+  .oga-kv { display: flex; justify-content: space-between; gap: 12px; padding: 3px 0; font-size: 13px;
+    span:first-child { color: var(--muted); } }
+  .oga-code {
+    background: var(--raised); border: 1px solid var(--border); border-radius: 6px;
+    padding: 10px; font-size: 12px; overflow: auto; white-space: pre-wrap; word-break: break-word;
+  }
+  .oga-cite { padding: 3px 0; font-size: 12px; }
+  .oga-modal {
+    margin: auto; width: 520px; max-width: calc(100vw - 32px); background: var(--surface);
+    border-radius: 12px; padding: 20px;
+    box-shadow: 0 12px 32px rgba(19, 20, 22, 0.12), 0 2px 6px rgba(19, 20, 22, 0.06);
+    .oga-input { width: 100%; margin: 6px 0; }
+  }
+  .oga-modal-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+  .oga-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  .oga-chip {
+    border: 1px solid var(--control); background: var(--surface); border-radius: 999px;
+    padding: 3px 10px; font-size: 12px; cursor: pointer;
+    &:hover { background: var(--raised); }
+  }
+  .oga-keyrow { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+  .oga-ack { display: flex; gap: 8px; align-items: center; margin-top: 12px; font-size: 13px; }
+  .oga-form { margin-top: 16px; }
+  .oga-formrow { margin-bottom: 10px; max-width: 480px;
+    label { display: block; font-size: 12px; font-weight: 500; color: var(--muted); margin-bottom: 4px; }
+    .oga-input { width: 100%; } }
+  .oga-formrow-inline { display: flex; gap: 8px; margin-top: 12px; }
+
+  // ---------- egress ----------
+  .oga-settings { display: grid; grid-template-columns: 380px 1fr; gap: 32px; }
+  .oga-mini { font-size: 13px; padding: 12px 14px; margin-top: 12px;
+    div { padding: 2px 0; } }
+  .oga-settings-panel { min-width: 0; }
+  .oga-radio {
+    display: flex; gap: 10px; align-items: flex-start;
+    border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin-bottom: 10px;
+    cursor: pointer;
+    &--on { border-color: var(--accent); background: #f4fafc; }
+    input { margin-top: 4px; }
+    span { font-size: 13px; }
+  }
+
+  // ---------- responsive ----------
+  @media (max-width: 1100px) {
+    .oga-sidebar { width: 64px; flex-basis: 64px; }
+    .oga-brand-name, .oga-brand-sub, .oga-nav-item span:first-child, .oga-side-foot { display: none; }
+    .oga-row-2col, .oga-settings { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 640px) {
+    .oga-screen { padding: 14px; }
+    .oga-conn { display: none; }
+    .oga-kpis { flex-wrap: wrap; }
+    .oga-kpi { flex: 1 1 50%; }
+    .oga-drawer { width: 100vw; }
+  }
+}

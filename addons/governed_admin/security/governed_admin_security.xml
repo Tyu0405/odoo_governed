@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <!-- Nhom quyen duy nhat mo duoc app Governed Admin: chi nhom nay thay
+         menu va goi duoc controller /governed_admin/*. Khi cai addon chi gan
+         cho admin (base.user_admin); user khac phai duoc gan thu cong.
+         Odoo 19: res.groups dung privilege_id thay category_id, nhom khong
+         can category de hoat dong (xem governed_service). -->
+    <record id="group_governed_admin" model="res.groups">
+        <field name="name">Governed Admin</field>
+    </record>
+
+    <!-- Odoo 19: res.groups khong con field `users`; gan nhom cho admin qua
+         group_ids tren res.users (chi admin - khong tu gan cho user khac). -->
+    <record id="base.user_admin" model="res.users">
+        <field name="group_ids" eval="[(4, ref('governed_admin.group_governed_admin'))]"/>
+    </record>
+</odoo>

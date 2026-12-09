@@ -68,6 +68,15 @@ xanh. Theo module trong `src/odoo_governed/`:
   tag `crm.tag` `ai-draft`, user `svc_odoo_governed`, test
   `--test-tags governed_service`
   (10 test pass trên Odoo 19).
+- `addons/governed_admin/` — app Odoo "Governed Admin" thay Admin Console
+  web: OWL client action + group riêng (chỉ nhóm này thấy menu/gọi được
+  controller JSON-RPC `auth='user'`); backend addon gọi server-to-server
+  `/admin/api/*` với `Authorization: Bearer <ADMIN_API_KEY>` +
+  `X-Governed-Actor: <login>`; phủ Overview & Kill Switch, Audit Log Viewer,
+  Scoped Keys + Odoo Key Map, Egress/ZDR (key write-only). Cấu hình:
+  `ir.config_parameter` `governed_admin.base_url`/`governed_admin.api_key`
+  hoặc env `GOVERNED_ADMIN_BASE_URL`/`GOVERNED_ADMIN_API_KEY` — chi tiết trong
+  `addons/governed_admin/README.md`.
 - `rag/` — chunking, `EmbeddingProvider` (default `deterministic-fake` cho
   CI; `bge-m3` local qua ONNX Runtime khi `EMBEDDING_MODEL=bge-m3`, cần
   `uv sync --extra local-embed`; `local_only` chặn provider cloud), SQL
@@ -153,6 +162,7 @@ chạy trên CI kèm job Postgres/pgvector thật.
 ├── migrations/            # SQL thuần (psycopg 3)
 ├── policies/policy.yaml   # ma trận role × tool × env
 ├── addons/governed_service/  # addon Odoo: nhóm/ACL/record rule svc ít quyền
+├── addons/governed_admin/    # app Odoo: Admin Console (OWL + controller proxy)
 ├── deploy/                # Dockerfile, compose.sandbox.yml, compose.prod.yml,
 │                          # .env.sandbox.example, .env.prod.example
 ├── sandbox/seed_data/     # dữ liệu giả lập 100% (partners, products, SOP, chứng từ mẫu)
