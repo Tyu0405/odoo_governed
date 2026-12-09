@@ -1,0 +1,2 @@
+# Shell script chay trong Linux container - bat buoc LF (CRLF lam hong shebang).
+*.sh text eol=lf

@@ -146,6 +146,7 @@ def kernel_factory(
             killswitch=killswitch,
             egress=egress,
             scanner=InjectionScanner(),
+            policy=load_policy(POLICY_PATH),
         )
         return GovernedKernel(
             settings=settings,
@@ -204,6 +205,7 @@ def kernel_with_rag(
             embedder=DeterministicFakeEmbedding(dim=64),
             min_similarity=settings.rag_min_similarity,
         ),
+        policy=load_policy(POLICY_PATH),
     )
     return GovernedKernel(
         settings=settings,

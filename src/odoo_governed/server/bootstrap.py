@@ -128,6 +128,7 @@ def build_kernel(
         scanner=InjectionScanner(),
         audit_stats=lambda: _audit_stats(audit_store),
         rag=rag_service,
+        policy=policy,
     )
     return GovernedKernel(
         settings=settings,

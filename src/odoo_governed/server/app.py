@@ -38,6 +38,33 @@ def _caller_key(ctx: Context | None, settings: Settings) -> str:
     return _http_bearer(ctx) or settings.mcp_stdio_api_key
 
 
+def _probe_db(settings: Settings) -> bool:
+    """SELECT 1 tren service DB; True khi khong cau hinh DB (in-memory)."""
+    if not settings.database_url:
+        return True
+    try:
+        import psycopg
+
+        with psycopg.connect(settings.database_url, connect_timeout=2) as conn:
+            conn.execute("SELECT 1")
+        return True
+    except Exception:
+        return False
+
+
+def _probe_odoo(settings: Settings) -> bool:
+    """GET /web/health tren Odoo; True khi chua cau hinh ODOO_BASE_URL."""
+    if not settings.odoo_base_url:
+        return True
+    try:
+        import httpx
+
+        r = httpx.get(f"{settings.odoo_base_url}/web/health", timeout=2.0)
+        return r.status_code == 200 and '"pass"' in r.text
+    except Exception:
+        return False
+
+
 def build_server(settings: Settings, kernel: GovernedKernel) -> FastMCP:
     """Dung FastMCP server dang ky day du tool contracts."""
     mcp: FastMCP = FastMCP(
@@ -344,7 +371,20 @@ def build_server(settings: Settings, kernel: GovernedKernel) -> FastMCP:
 
     @mcp.custom_route("/healthz", methods=["GET"])
     async def healthz(_request: Request) -> JSONResponse:
-        return JSONResponse({"status": "ok", "env": settings.app_env})
+        # env_handshake phan anh handshake LUC STARTUP (verify_environment) -
+        # luon True o day vi serve khong chay khi handshake fail; marker
+        # governed.env doi SAU khi serve khong bi endpoint nay bat lai.
+        # /healthz xanh = handshake startup OK + DB song + Odoo song.
+        checks = {
+            "env_handshake": True,
+            "db": _probe_db(settings),
+            "odoo": _probe_odoo(settings),
+        }
+        ok = all(checks.values())
+        return JSONResponse(
+            {"status": "ok" if ok else "degraded", "env": settings.app_env, "checks": checks},
+            status_code=200 if ok else 503,
+        )
 
     return mcp
 

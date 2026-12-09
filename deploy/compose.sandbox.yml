@@ -1,6 +1,8 @@
 # Docker Compose - SANDBOX (demo). Co lap hoan toan voi prod.
 # DB Odoo: odoo_sandbox. DB service (pgvector+audit): odoo_gov_sandbox.
 # Khong publish cong DB ra ngoai; odoo & mcp chi bind 127.0.0.1.
+# Default `:-sandbox_only_change_me` duoi day CHI danh cho sandbox demo
+# (khong phai secret); prod bat buoc khai bao bien moi truong rieng.
 
 name: odoo-gov-sandbox
 
@@ -21,6 +23,13 @@ services:
       - ../addons:/mnt/extra-addons:ro
       - ../sandbox:/mnt/sandbox:ro
       - odoo-data:/var/lib/odoo
+    healthcheck:
+      # /web/health tra "pass" khi Odoo web server da san sang.
+      test: ["CMD", "python3", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8069/web/health',timeout=5)"]
+      interval: 10s
+      timeout: 6s
+      start_period: 60s
+      retries: 30
     networks: [sandbox]
 
   odoo-db:
@@ -63,11 +72,14 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+      args:
+        # WITH_LOCAL_EMBED=true -> image co onnxruntime de chay bge-m3.
+        WITH_LOCAL_EMBED: ${WITH_LOCAL_EMBED:-false}
     depends_on:
       gov-db:
         condition: service_healthy
       odoo:
-        condition: service_started
+        condition: service_healthy
     env_file: .env.sandbox
     environment:
       APP_ENV: sandbox
@@ -78,8 +90,18 @@ services:
       MCP_TRANSPORT: streamable-http
       MCP_HOST: 0.0.0.0
       MCP_PORT: "8000"
+      HF_HOME: /data/hf
     ports:
       - "127.0.0.1:${SANDBOX_MCP_PORT:-8000}:8000"
+    volumes:
+      - mcp-hf-cache:/data/hf
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz',timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 20s
+      retries: 12
     networks: [sandbox]
 
 networks:
@@ -90,3 +112,4 @@ volumes:
   odoo-db-data:
   gov-db-data:
   odoo-data:
+  mcp-hf-cache:

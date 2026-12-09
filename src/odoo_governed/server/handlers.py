@@ -7,7 +7,6 @@ TUYET DOI khong post/confirm/unlink/payment/email/execute_kw.
 from __future__ import annotations
 
 import base64
-from datetime import UTC, datetime
 from typing import Any
 
 from odoo_governed.adapters.odoo.client import OdooAdapter
@@ -18,17 +17,19 @@ from odoo_governed.errors import ErrorCode, GovernedError
 from odoo_governed.extract.extractor import Extractor
 from odoo_governed.extract.injection import InjectionScanner
 from odoo_governed.extract.mathcheck import check_bill_math
+from odoo_governed.policy.engine import PolicyEngine
 from odoo_governed.policy.killswitch import KillSwitch
 from odoo_governed.rag.citations import ABSTAIN_MESSAGE
+from odoo_governed.rag.odoo_live import extract_odoo_intents, fetch_odoo_live, odoo_citation
 from odoo_governed.rag.service import RagService
 from odoo_governed.server.jobs import IngestionJob, IngestionJobStore, new_job_id
 from odoo_governed.server.kernel import Handler, HandlerResult
 
 ALLOWED_MIME = {"application/pdf", "image/png", "image/jpeg", "text/plain", "message/rfc822"}
 
-
-def _odoo_citation(model: str, rec_id: int, display: str = "") -> str:
-    return f"[ODOO: {model}#{rec_id} ({display}) @ {datetime.now(UTC).isoformat()}]"
+# Khi khong co PolicyEngine (test construct thu cong): chi cho 2 nhom doc
+# du lieu it nhay cam nhat, fail-closed voi orders/bills.
+_LIVE_FALLBACK_TOOLS = frozenset({"search_products", "search_partners"})
 
 
 def _redact_rows(rows: list[dict[str, Any]], fields: list[str]) -> list[dict[str, Any]]:
@@ -53,6 +54,7 @@ class Handlers:
         scanner: InjectionScanner | None = None,
         audit_stats: Any = None,
         rag: RagService | None = None,
+        policy: PolicyEngine | None = None,
     ) -> None:
         self._s = settings
         self._odoo = adapter
@@ -63,6 +65,7 @@ class Handlers:
         self._scanner = scanner or InjectionScanner()
         self._audit_stats = audit_stats
         self._rag = rag
+        self._policy = policy
 
     # ================= Tier 0 =================
 
@@ -73,7 +76,7 @@ class Handlers:
             vat=args.get("vat"),
             limit=args["limit"],
         )
-        cites = [_odoo_citation("res.partner", int(r["id"]), str(r.get("name", ""))) for r in rows]
+        cites = [odoo_citation("res.partner", int(r["id"]), str(r.get("name", ""))) for r in rows]
         return HandlerResult(data={"partners": rows}, citations=cites)
 
     def search_products(self, _ctx: CallerContext, args: dict[str, Any]) -> HandlerResult:
@@ -84,7 +87,7 @@ class Handlers:
             limit=args["limit"],
         )
         rows = _redact_rows(rows, args.get("_redacted_fields", []))
-        cites = [_odoo_citation("product.product", int(r["id"]), str(r.get("name", ""))) for r in rows]
+        cites = [odoo_citation("product.product", int(r["id"]), str(r.get("name", ""))) for r in rows]
         return HandlerResult(data={"products": rows}, citations=cites)
 
     def get_sale_orders(self, _ctx: CallerContext, args: dict[str, Any]) -> HandlerResult:
@@ -96,7 +99,7 @@ class Handlers:
         if args.get("state"):
             domain.append(["state", "=", args["state"]])
         rows = self._odoo.get_sale_orders(domain, limit=args["limit"])
-        cites = [_odoo_citation("sale.order", int(r["id"]), str(r.get("name", ""))) for r in rows]
+        cites = [odoo_citation("sale.order", int(r["id"]), str(r.get("name", ""))) for r in rows]
         return HandlerResult(data={"orders": rows}, citations=cites)
 
     def get_vendor_bills(self, _ctx: CallerContext, args: dict[str, Any]) -> HandlerResult:
@@ -108,7 +111,7 @@ class Handlers:
         if args.get("state"):
             domain.append(["state", "=", args["state"]])
         rows = self._odoo.get_vendor_bills(domain, limit=args["limit"])
-        cites = [_odoo_citation("account.move", int(r["id"]), str(r.get("name", ""))) for r in rows]
+        cites = [odoo_citation("account.move", int(r["id"]), str(r.get("name", ""))) for r in rows]
         return HandlerResult(data={"bills": rows}, citations=cites)
 
     def get_crm_leads(self, _ctx: CallerContext, args: dict[str, Any]) -> HandlerResult:
@@ -123,8 +126,21 @@ class Handlers:
                 return HandlerResult(data={"leads": []})
             domain.append(["tag_ids", "in", [tag_id]])
         rows = self._odoo.get_crm_leads(domain, limit=args["limit"])
-        cites = [_odoo_citation("crm.lead", int(r["id"]), str(r.get("name", ""))) for r in rows]
+        cites = [odoo_citation("crm.lead", int(r["id"]), str(r.get("name", ""))) for r in rows]
         return HandlerResult(data={"leads": rows}, citations=cites)
+
+    def _tool_gate(self, ctx: CallerContext, tool: str) -> tuple[bool, tuple[str, ...]]:
+        """Quyet dinh policy cua caller tren tool Tier 0 goc (FR-RAG-04).
+
+        Tra (allowed, redacted_fields): lookup Odoo live trong RAG tuan theo
+        dung quyen + field redaction ma caller co tren tool tuong ung.
+        Khong co PolicyEngine (test construct thu cong) -> fallback
+        _LIVE_FALLBACK_TOOLS: chi search_products/search_partners.
+        """
+        if self._policy is None:
+            return tool in _LIVE_FALLBACK_TOOLS, ()
+        d = self._policy.check(ctx.role, tool, ctx.env)
+        return d.allowed, d.redacted_fields
 
     def hybrid_rag_query(self, ctx: CallerContext, args: dict[str, Any]) -> HandlerResult:
         if self._rag is None:
@@ -134,12 +150,32 @@ class Handlers:
                 "(RAG store chua cau hinh)",
                 detail={"abstained": True},
             )
+        # FR-RAG-04: khi cau hoi chua dinh danh Odoo (SKU/khach hang/SO/HD),
+        # lay so lieu live qua adapter (read-only, cung RBAC + redact cua caller).
+        odoo_records: list[dict[str, Any]] = []
+        warnings: list[str] = []
+        if args.get("include_odoo_live", True):
+            intents = extract_odoo_intents(args["question"])
+            if not intents.is_empty():
+                try:
+                    live = fetch_odoo_live(
+                        self._odoo,
+                        intents,
+                        check_tool=lambda t: self._tool_gate(ctx, t),
+                        extra_redacted=args.get("_redacted_fields", []),
+                    )
+                    odoo_records = live.records
+                    warnings = live.warnings
+                except GovernedError:
+                    # Odoo loi -> degrade ve docs-only, van tra loi duoc (fail-visible).
+                    warnings = ["ODOO_LIVE_UNAVAILABLE"]
         answer = self._rag.answer(
             caller_env=ctx.env,
             caller_roles=[ctx.role],
             question=args["question"],
             top_k=args["top_k"],
             doc_types=args.get("doc_types"),
+            odoo_records=odoo_records,
         )
         if answer.abstained:
             raise GovernedError(
@@ -147,14 +183,18 @@ class Handlers:
                 ABSTAIN_MESSAGE,
                 detail={"abstained": True},
             )
-        # FR-RAG-04 (join Odoo live) chua trien khai - Phase sau.
-        warnings = ["ODOO_LIVE_CHUA_TICH_HOP"] if args.get("include_odoo_live") else []
+        doc_cites = [c for c in answer.citations if c.startswith("[DOC:")]
+        odoo_cites = [c for c in answer.citations if c.startswith("[ODOO:")]
         return HandlerResult(
             data={
                 "answer_markdown": answer.answer_markdown,
                 "confidence": answer.confidence,
                 "abstained": False,
-                "chunks_used": len(answer.citations),
+                "chunks_used": len(doc_cites),
+                "odoo_records_used": len(odoo_cites),
+                "odoo_records": [
+                    {k: r[k] for k in ("model", "id", "display", "summary", "fields")} for r in odoo_records
+                ],
             },
             warnings=warnings,
             citations=answer.citations,

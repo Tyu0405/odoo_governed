@@ -82,7 +82,7 @@ def test_kernel_hybrid_rag_query_e2e(kernel_with_rag) -> None:
     assert resp["data"]["abstained"] is False
     assert "[DOC:" in resp["data"]["answer_markdown"]
     assert resp["citations"]
-    assert resp["warnings"] == ["ODOO_LIVE_CHUA_TICH_HOP"]  # include_odoo_live mac dinh True
+    assert resp["warnings"] == []  # khong con ODOO_LIVE_CHUA_TICH_HOP (FR-RAG-04 da noi)
 
 
 def test_kernel_abstain_through_pipeline(kernel_with_rag, audit_store) -> None:

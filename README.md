@@ -39,14 +39,18 @@ Server này cung cấp 3 năng lực chính:
 
 MCP server nói chuyện được với **Odoo 19 thật** trong sandbox Docker qua
 JSON-2 API bằng service user ít quyền `svc_odoo_governed`; RAG + ingestion
-chạy end-to-end trên pgvector thật. Lint/type/test xanh. Theo module trong
-`src/odoo_governed/`:
+chạy end-to-end trên pgvector thật; `hybrid_rag_query` đã join được dữ liệu
+Odoo live (citation `[ODOO: model#id @ ts]`, đúng RBAC + redact của caller);
+service `mcp` trong `deploy/compose.sandbox.yml` build và chạy healthy
+(non-root, auto-migrate, `/healthz` kiểm Odoo + DB + env). Lint/type/test
+xanh. Theo module trong `src/odoo_governed/`:
 
 - `config.py` — pydantic-settings: `APP_ENV`, `EXPECTED_ODOO_DB`,
   `DATA_EGRESS_POLICY`, `PROD_LOCK`; không có default nào trỏ vào prod thật.
-- `server/` — FastMCP app 2 transport (`stdio`, `streamable-http` + `/healthz`),
-  `GovernedKernel` pipeline, tool contracts đầy đủ + `FORBIDDEN_TOOL_NAMES`,
-  handlers, ingestion job store.
+- `server/` — FastMCP app 2 transport (`stdio`, `streamable-http` + `/healthz`
+  kiểm cả env handshake + DB + Odoo, 503 khi degraded), `GovernedKernel`
+  pipeline, tool contracts đầy đủ + `FORBIDDEN_TOOL_NAMES`, handlers,
+  ingestion job store.
 - `auth/` — Scoped API Key (lưu SHA-256, không plaintext), `CallerContext`,
   admin key riêng.
 - `policy/` — engine đọc `policies/policy.yaml` (role × tool × env, field
@@ -68,8 +72,13 @@ chạy end-to-end trên pgvector thật. Lint/type/test xanh. Theo module trong
   CI; `bge-m3` local qua ONNX Runtime khi `EMBEDDING_MODEL=bge-m3`, cần
   `uv sync --extra local-embed`; `local_only` chặn provider cloud), SQL
   hybrid retrieval (HNSW + FTS + RRF + RBAC pre-filter), `CitationVerifier`
-  (mặc định bắt buộc ≥ 1 citation cho answer không abstain), `RagService`
-  (retrieve → citation → abstain), `RagStore`
+  (mặc định bắt buộc ≥ 1 citation cho answer không abstain, kiểm cả citation
+  `[ODOO: model#id @ ts]`), `RagService` (retrieve → citation → abstain),
+  `odoo_live` (FR-RAG-04: trích SKU/email/VAT/tên/ref từ câu hỏi → lookup
+  qua `OdooAdapter` read-only theo đúng quyết định policy của caller trên
+  tool Tier 0 gốc, field redaction áp trước khi vào answer; khi kernel chạy
+  không PolicyEngine — test tự dựng — fallback chỉ cho
+  `search_products`/`search_partners`), `RagStore`
   (in-memory + `PostgresRagStore`), `ingest` (idempotent theo SHA-256 nội
   dung, ghi doc+chunks atomic trong 1 transaction, `reindex` khi đổi model;
   nhan quyền chỉ đọc từ header/sidecar — `sop` không khai báo mặc định
@@ -91,16 +100,11 @@ chạy trên CI kèm job Postgres/pgvector thật.
 
 ### Chưa làm / còn là stub
 
-- `hybrid_rag_query` đã nối retriever + `CitationVerifier` (answer kèm
-  `[DOC: ...]` hoặc abstain `INSUFFICIENT_EVIDENCE`; RBAC lọc ngay tầng SQL),
-  còn `include_odoo_live` (join dữ liệu Odoo live) là stub → trả warning.
 - **Extractor LLM thật chưa chọn**: hiện chỉ có `FakeExtractor` đọc fixture;
   `extract_and_create_draft_*` dùng được trong demo với file JSON theo schema;
   embedding cloud (`cloud:<vendor>:<model>`) chỉ đi qua `EgressFilter`, chưa
   triển khai gọi thật.
 - `LegacyTransport` (Odoo 17/18 XML-RPC) chỉ là placeholder.
-- Service `mcp` trong compose sandbox chưa build/verify (đã chạy server trên
-  host trỏ vào Odoo container).
 
 ### Ghi chú bảo mật (đã kiểm chứng trên Odoo 19)
 
@@ -163,16 +167,31 @@ uv run pytest -m odoo      # cần GOV_TEST_ODOO_URL/DB/KEY trỏ tới Odoo san
 
 ## Dựng sandbox
 
+Từ đầu (lần đầu ~5 phút, chủ yếu là pull image + Odoo khởi động):
+
 ```bash
 cp deploy/.env.sandbox.example deploy/.env.sandbox   # điền giá trị
 # SANDBOX_ODOO_PORT: cổng host cho Odoo (mặc định 18069; KHÔNG dùng 8069 nếu
 # cổng đó là tunnel tới Odoo prod).
 APP_ENV=sandbox uv run odoo-gov demo seed   # tự compose up + cài module + seed
-uv run odoo-gov migrate
+                                          # + ghi ODOO_SERVICE_API_KEY vào .env.sandbox
+# Dựng + chạy MCP server trong compose (auto migrate khi khởi động):
+docker compose -f deploy/compose.sandbox.yml --env-file deploy/.env.sandbox up -d --build mcp
+curl http://127.0.0.1:${SANDBOX_MCP_PORT:-8000}/healthz   # {"status":"ok",checks:{env,db,odoo}}
+# Nap tai lieu SOP vao pgvector cho hybrid_rag_query:
+uv run odoo-gov rag ingest sandbox/seed_data/sop_docs --env sandbox
 uv run odoo-gov demo reset                  # khôi phục seed_data (~4s)
 ```
 
-Chạy MCP server:
+Service `mcp` chạy user không root, tự `odoo-gov migrate` rồi `serve
+--transport streamable-http` trên `0.0.0.0:8000` (publish `127.0.0.1`);
+`/healthz` xanh khi cả 3 check (env handshake, DB, Odoo) đều pass — lưu ý
+`env_handshake` phản ánh handshake lúc khởi động (`verify_environment`),
+marker `governed.env` đổi sau đó không bị endpoint này bắt lại. Embedding
+mặc định trong container là `deterministic-fake` (nhẹ); bật `bge-m3` bằng
+`EMBEDDING_MODEL=bge-m3` + build lại với `WITH_LOCAL_EMBED=true`.
+
+Chạy MCP server ngoài container (dev):
 
 ```bash
 uv run odoo-gov serve --transport stdio             # Claude Desktop / Cursor
