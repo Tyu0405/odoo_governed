@@ -200,3 +200,53 @@ class TestGovernedAdminHttp(HttpCase):
         self.assertIn("error", body)
         self.assertIn("ENV_LOCKED", res.text)
         self.assertNotIn(TEST_KEY, res.text)
+
+    def test_param_khong_phai_so_tra_user_error(self):
+        self.authenticate("admin", "admin")
+        with patch(f"{MODULE}.requests.request") as m:
+            for route, params in (
+                ("audit_logs", {"limit": "abc"}),
+                ("audit_logs", {"offset": "1.5x"}),
+                ("credentials_attach", {"odoo_uid": "khong_so"}),
+                ("credentials_attach", {"odoo_uid": -3}),
+            ):
+                res = self._call(route, params)
+                body = res.json()
+                self.assertIn("error", body, msg=f"{route} {params}")
+                self.assertNotIn("result", body)
+                self.assertNotIn(TEST_KEY, res.text)
+            # input loi bi chan o controller: khong goi len upstream
+            m.assert_not_called()
+
+    def test_limit_va_offset_clamp_hop_ly(self):
+        self.authenticate("admin", "admin")
+        captured = {}
+
+        def fake_request(method, url, **kwargs):
+            captured.update(kwargs)
+            return _resp({"ok": True, "data": {"events": [], "total": 0}})
+
+        with patch(f"{MODULE}.requests.request", side_effect=fake_request):
+            res = self._call("audit_logs", {"limit": 99999, "offset": -5})
+        self.assertNotIn("error", res.json(), msg=res.text)
+        self.assertEqual(captured["params"]["limit"], 1000)
+        self.assertEqual(captured["params"]["offset"], 0)
+
+    def test_killswitch_reason_bat_buoc_server(self):
+        self.authenticate("admin", "admin")
+        with patch(f"{MODULE}.requests.request") as m:
+            for bad in ("", "abc", "   "):
+                body = self._call(
+                    "killswitch",
+                    {"flag_key": "GLOBAL_READ_ONLY", "is_enabled": True, "reason": bad},
+                ).json()
+                self.assertIn("error", body, msg=f"reason={bad!r}")
+            m.assert_not_called()
+            # reason hop le -> di toi upstream dung contract
+            m.return_value = _resp({"ok": True, "data": {"flag_key": "GLOBAL_READ_ONLY"}})
+            res = self._call(
+                "killswitch",
+                {"flag_key": "GLOBAL_READ_ONLY", "is_enabled": True, "reason": "bao tri he thong"},
+            )
+        self.assertNotIn("error", res.json(), msg=res.text)
+        self.assertEqual(m.call_args.kwargs["json"]["reason"], "bao tri he thong")

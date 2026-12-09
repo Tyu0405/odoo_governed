@@ -16,6 +16,13 @@ from ..models.governed_admin_client import LONG_TIMEOUT_S
 
 GROUP_XMLID = "governed_admin.group_governed_admin"
 
+# Gioi han phan trang phia controller (upstream cung gioi han, day la rao chan
+# som de loi nhap lieu khong bao gio thanh HTTP 500).
+AUDIT_LIMIT_DEFAULT = 200
+AUDIT_LIMIT_MAX = 1000
+
+REASON_MIN_LEN = 5
+
 
 def _client():
     if not request.env.user.has_group(GROUP_XMLID):
@@ -26,6 +33,28 @@ def _client():
 def _iso(value) -> str:
     """params co the la False/None trong jsonrpc -> chuan ve chuoi rong."""
     return str(value or "").strip()
+
+
+def _to_int(value, name, default=None, minimum=None):
+    """Parse int cho param jsonrpc; input khong phai so -> UserError ro rang."""
+    if value is None or value is False or (isinstance(value, str) and not value.strip()):
+        if default is not None:
+            return default
+        raise UserError(f"{name} bat buoc va phai la so nguyen.")
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        raise UserError(f"{name} phai la so nguyen (nhan: {value!r}).") from None
+    if minimum is not None and n < minimum:
+        raise UserError(f"{name} phai >= {minimum}.")
+    return n
+
+
+def _require_reason(reason) -> str:
+    reason = _iso(reason)
+    if len(reason) < REASON_MIN_LEN:
+        raise UserError(f"reason bat buoc, toi thieu {REASON_MIN_LEN} ky tu.")
+    return reason
 
 
 class GovernedAdminController(http.Controller):
@@ -45,7 +74,7 @@ class GovernedAdminController(http.Controller):
             payload={
                 "flag_key": _iso(flag_key),
                 "is_enabled": bool(is_enabled),
-                "reason": _iso(reason),
+                "reason": _require_reason(reason),
             },
         )
 
@@ -70,8 +99,11 @@ class GovernedAdminController(http.Controller):
         params = {
             "from": _iso(ts_from),
             "to": _iso(ts_to),
-            "limit": int(limit or 200),
-            "offset": int(offset or 0),
+            "limit": min(
+                max(_to_int(limit, "limit", AUDIT_LIMIT_DEFAULT), 1),
+                AUDIT_LIMIT_MAX,
+            ),
+            "offset": max(_to_int(offset, "offset", 0), 0),
         }
         for key, value in (
             ("decision", decision),
@@ -130,7 +162,7 @@ class GovernedAdminController(http.Controller):
             payload={
                 "scoped_key_id": _iso(scoped_key_id),
                 "odoo_login": _iso(odoo_login),
-                "odoo_uid": int(odoo_uid or 0),
+                "odoo_uid": _to_int(odoo_uid, "odoo_uid", 0, minimum=0),
                 "odoo_api_key": _iso(odoo_api_key),
                 "expires_at": _iso(expires_at) or None,
             },
