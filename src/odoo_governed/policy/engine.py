@@ -96,3 +96,14 @@ class PolicyEngine:
         if rp is None:
             return set()
         return set(rp.allow) - set(rp.deny)
+
+    def policy_preview(self, role: str, env: str) -> dict[str, Any]:
+        """Live preview quyen cua role cho Admin Console (tao scoped key)."""
+        rp = self._role_policy(role, env)
+        if rp is None:
+            return {"allow": [], "deny": [], "field_redactions": {}}
+        return {
+            "allow": sorted(set(rp.allow) - set(rp.deny)),
+            "deny": sorted(set(rp.deny)),
+            "field_redactions": rp.field_redactions,
+        }

@@ -74,6 +74,10 @@ class Handlers:
         self._rag = rag
         self._policy = policy
 
+    def set_extractor(self, extractor: Extractor) -> None:
+        """Doi extractor luc runtime (Admin Console cap nhat egress config)."""
+        self._extractor = extractor
+
     # ================= Tier 0 =================
 
     def search_partners(self, _ctx: CallerContext, args: dict[str, Any]) -> HandlerResult:

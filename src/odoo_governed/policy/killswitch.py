@@ -12,6 +12,7 @@ from __future__ import annotations
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Protocol
 
@@ -34,6 +35,7 @@ class FlagState:
     is_enabled: bool
     reason: str = ""
     updated_by: str = ""
+    updated_at: str = ""
 
 
 class FlagStore(Protocol):
@@ -57,9 +59,18 @@ class InMemoryFlagStore:
     def list_enabled(self, env: str) -> list[FlagState]:
         return [f for (k, e), f in self._flags.items() if e == env and f.is_enabled]
 
+    def list_all(self, env: str) -> list[FlagState]:
+        """Moi flag cua env (ca enabled/disabled) - cho Admin Console."""
+        return [f for (k, e), f in self._flags.items() if e == env]
+
     def set_flag(self, flag_key: str, env: str, enabled: bool, *, reason: str, actor: str) -> None:
         self._flags[(flag_key, env)] = FlagState(
-            flag_key=flag_key, env=env, is_enabled=enabled, reason=reason, updated_by=actor
+            flag_key=flag_key,
+            env=env,
+            is_enabled=enabled,
+            reason=reason,
+            updated_by=actor,
+            updated_at=datetime.now(UTC).isoformat(),
         )
 
 

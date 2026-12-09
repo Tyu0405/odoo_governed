@@ -40,7 +40,15 @@ class EgressFilter:
 
     def __init__(self, policy: str = "local_only", *, allowed_hosts: set[str] | None = None) -> None:
         self.policy = policy
-        self._allowed_hosts = set(allowed_hosts or set()) | _LOCAL_HOSTS
+        self._fixed_hosts = set(allowed_hosts or set())
+        self._allowed_hosts = self._fixed_hosts | _LOCAL_HOSTS
+
+    def set_policy(self, policy: str, *, extra_hosts: set[str] | None = None) -> None:
+        """Doi policy luc runtime (Admin Console). `extra_hosts` bo sung vao
+        allowlist (vd host ZDR khi chuyen sang cloud_zdr) - khong lam giam
+        tap host co dinh da khai bao luc bootstrap."""
+        self.policy = policy
+        self._allowed_hosts = self._fixed_hosts | _LOCAL_HOSTS | set(extra_hosts or set())
 
     def _host_of(self, url: str) -> str:
         return (urlparse(url).hostname or "").lower()

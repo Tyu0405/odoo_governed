@@ -71,20 +71,28 @@ class FakeExtractor:
         return RfqExtraction.model_validate(raw)
 
 
-def build_extractor(settings: Settings, egress: EgressFilter) -> Extractor:
+def build_extractor(
+    settings: Settings,
+    egress: EgressFilter,
+    *,
+    api_key_override: str | None = None,
+    model_override: str | None = None,
+) -> Extractor:
     """Chon extractor theo `EXTRACTOR_PROVIDER`.
 
     - `fake` (mac dinh): FakeExtractor doc JSON fixture (sandbox/test).
     - `openrouter`: OpenRouterExtractor qua OpenAI-compatible API; fail-fast
-      khi thieu OPENROUTER_API_KEY / EXTRACTOR_MODEL. Moi request van phai
-      qua `egress` (local_only -> EgressBlocked).
+      khi thieu API key / model. Moi request van phai qua `egress`
+      (local_only -> EgressBlocked).
+    Overrides: key/model do Admin Console luu trong `admin_egress_config` (uu
+    tien hon bien moi truong - xem admin.service.resolve_*).
     """
     if settings.extractor_provider == "openrouter":
         from odoo_governed.extract.openrouter import OpenRouterExtractor
 
         return OpenRouterExtractor(
-            api_key=settings.openrouter_api_key.get_secret_value(),
-            model=settings.extractor_model,
+            api_key=api_key_override or settings.openrouter_api_key.get_secret_value(),
+            model=model_override or settings.extractor_model,
             base_url=settings.extractor_base_url,
             egress=egress,
         )

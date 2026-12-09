@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sign in — odoo_governed Admin Console</title>
+  <link rel="stylesheet" href="/admin/static/admin.css" />
+</head>
+<body>
+  <main class="login-shell">
+    <div class="login-card">
+      <div class="brand">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" width="24" height="24">
+          <path d="M12 2.5 4.5 5.4v6.1c0 4.6 3.2 8.2 7.5 10 4.3-1.8 7.5-5.4 7.5-10V5.4L12 2.5Z"
+                stroke="#1b6c80" stroke-width="1.6" stroke-linejoin="round"/>
+          <path d="M8.4 12.1h7.2M12 8.6v7" stroke="#1b6c80" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+        <div>
+          <div class="brand-name">odoo_governed</div>
+          <div class="brand-sub">Admin Console</div>
+        </div>
+      </div>
+      <h1>Sign in</h1>
+      <p class="lede">Enter the admin API key (ADMIN_API_KEY). Sessions expire automatically.</p>
+      <div class="login-error" id="login-error" role="alert" hidden></div>
+      <form id="login-form" method="post" action="#">
+        <div class="field">
+          <label for="admin-key">Admin API Key</label>
+          <input class="input input-pw" id="admin-key" name="key" type="password"
+                 autocomplete="current-password" spellcheck="false" required />
+        </div>
+        <button class="btn btn-primary" type="submit" id="login-submit" style="width:100%">Sign in</button>
+      </form>
+      <div class="login-foot">All admin actions are written to the append-only audit log.</div>
+    </div>
+  </main>
+  <script src="/admin/static/login.js" defer></script>
+</body>
+</html>

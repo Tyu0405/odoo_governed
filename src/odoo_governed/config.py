@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     mcp_port: int = Field(default=8000, alias="MCP_PORT")
     mcp_stdio_api_key: str = Field(default="", alias="MCP_STDIO_API_KEY")
     admin_api_key: str = Field(default="", alias="ADMIN_API_KEY")
+    # Master key ma hoa (AES-256-GCM) secret admin ghi vao DB - KHONG bao gio
+    # luu plaintext. Thieu no -> Admin Console tu choi luu key (fail-closed).
+    admin_master_key: SecretStr = Field(default=SecretStr(""), alias="ADMIN_MASTER_KEY")
+    admin_session_ttl_s: float = Field(default=8 * 3600.0, alias="ADMIN_SESSION_TTL_S")
 
     # --- Guardrails ---
     rate_limit_tier0_rpm: int = Field(default=60, alias="RATE_LIMIT_TIER0_RPM")

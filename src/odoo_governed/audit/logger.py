@@ -11,6 +11,7 @@ import json
 import time
 import uuid
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from odoo_governed.audit.redactor import sanitize_args
@@ -30,6 +31,7 @@ class AuditEntry:
     """Mot dong audit tuong ung schema `audit_logs`."""
 
     trace_id: str
+    timestamp_utc: datetime
     env: str
     caller_id: str
     caller_role: str
@@ -73,6 +75,10 @@ class AuditLogger:
         self._store = store
         self._egress_provider = egress_provider
 
+    def set_egress_provider(self, provider: str) -> None:
+        """Cap nhat provider ghi vao audit_logs khi egress policy doi runtime."""
+        self._egress_provider = provider
+
     def record(
         self,
         *,
@@ -94,6 +100,7 @@ class AuditLogger:
     ) -> AuditEntry:
         entry = AuditEntry(
             trace_id=trace_id,
+            timestamp_utc=datetime.now(UTC),
             env=env,
             caller_id=caller_id,
             caller_role=caller_role,

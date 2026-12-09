@@ -7,7 +7,7 @@ auth -> kill switch -> policy -> tool -> audit chay trong kernel.
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mcp.server.fastmcp import Context, FastMCP
 from starlette.requests import Request
@@ -15,6 +15,9 @@ from starlette.responses import JSONResponse
 
 from odoo_governed.config import Settings
 from odoo_governed.server.kernel import GovernedKernel
+
+if TYPE_CHECKING:
+    from odoo_governed.server.bootstrap import Runtime
 
 
 def _http_bearer(ctx: Context | None) -> str:
@@ -65,8 +68,8 @@ def _probe_odoo(settings: Settings) -> bool:
         return False
 
 
-def build_server(settings: Settings, kernel: GovernedKernel) -> FastMCP:
-    """Dung FastMCP server dang ky day du tool contracts."""
+def build_server(settings: Settings, kernel: GovernedKernel, *, admin: Any = None) -> FastMCP:
+    """Dung FastMCP server dang ky day du tool contracts (+ Admin Console)."""
     mcp: FastMCP = FastMCP(
         "odoo-governed",
         instructions=(
@@ -386,12 +389,29 @@ def build_server(settings: Settings, kernel: GovernedKernel) -> FastMCP:
             status_code=200 if ok else 503,
         )
 
+    if admin is not None:
+        from odoo_governed.admin.http import register_admin_routes
+
+        register_admin_routes(mcp, admin, settings)
+
     return mcp
 
 
-def serve(settings: Settings, kernel: GovernedKernel) -> None:
-    """Chay server theo MCP_TRANSPORT (stdio | streamable-http)."""
-    mcp = build_server(settings, kernel)
+def serve(settings: Settings, runtime: Runtime | GovernedKernel) -> None:
+    """Chay server theo MCP_TRANSPORT (stdio | streamable-http).
+
+    `runtime` la ket qua build_runtime() (kernel + stores). Truyen thang
+    GovernedKernel (tu hop le thu) van duoc - Admin Console se khong co.
+    """
+    from odoo_governed.server.bootstrap import Runtime, build_admin_service
+
+    if isinstance(runtime, Runtime):
+        kernel = runtime.kernel
+        admin = build_admin_service(runtime)
+    else:
+        kernel = runtime
+        admin = None
+    mcp = build_server(settings, kernel, admin=admin)
     if settings.mcp_transport == "streamable-http":
         mcp.settings.host = settings.mcp_host
         mcp.settings.port = settings.mcp_port
