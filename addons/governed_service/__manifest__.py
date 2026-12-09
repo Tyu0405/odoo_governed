@@ -16,8 +16,13 @@ duoc Governed MCP Server dung qua JSON-2 API:
 - Khong quyen unlink tren moi model.
 - Marker ``ir.config_parameter`` ``governed.env`` cho env handshake (FR-ENV-01).
 
-Luu y: record rule khong the chan chuyen trang thai (action_post/confirm) -
-rang buoc do duoc thi hanh o tang tool/allowlist cua MCP Server.
+Lop chan 2 tang: ACL/record rule (quyen ghi) + Python guard
+``models/governed_guard.py`` chan cung moi method chuyen trang thai
+(action_post/confirm/cancel/payment/gui email tren move/order,
+set_won/set_lost/stage won tren crm.lead) va moi duong set ``state``
+khac ``draft`` cho tai khoan svc (record rule don thuan khong chan duoc
+method chuyen trang thai - SRS 4.3, 7.1). Guard bo qua ``env.su`` vi do la
+code noi bo Odoo chay trong luong svc, khong phai call JSON-2 cua svc.
 """,
     "depends": [
         "mail",

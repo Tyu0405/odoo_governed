@@ -165,6 +165,18 @@ uv run pytest -m postgres  # cần GOV_TEST_DATABASE_URL trỏ tới pgvector/pg
 uv run pytest -m odoo      # cần GOV_TEST_ODOO_URL/DB/KEY trỏ tới Odoo sandbox
 ```
 
+Bộ test an toàn SRS mục 9 (`tests/safety/`, TC-SEC-01..14 + TC-ENV-01..03)
+có marker riêng `safety`:
+
+```bash
+uv run pytest -m "safety" -o addopts=""            # toàn bộ (cần đủ env vars)
+uv run pytest -m "safety"                          # phần chạy được trong CI
+uv run pytest -m "safety and postgres"             # cần GOV_TEST_DATABASE_URL
+uv run pytest -m "safety and odoo"                 # cần GOV_TEST_ODOO_* + container odoo-db
+# TC-ENV-03 chạy `demo reset` trên sandbox thật - nên chạy riêng/cuối cùng:
+uv run pytest -m odoo tests/safety/test_tc_env_03_demo_reset.py
+```
+
 ## Dựng sandbox
 
 Từ đầu (lần đầu ~5 phút, chủ yếu là pull image + Odoo khởi động):

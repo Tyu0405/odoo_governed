@@ -122,3 +122,55 @@ def test_vendor_unmatched_goes_triage(conninfo: str) -> None:
     job = job_store.get_by_idempotency_key("sandbox", key)
     assert job is not None and job.status == "NEEDS_TRIAGE"
     assert "VENDOR_UNMATCHED" in job.warnings
+
+
+def test_try_takeover_atomic_and_stale(pg_kernel, conninfo: str) -> None:
+    """TC-SEC-06 (tang Postgres): reclaim nguyen tu qua conditional UPDATE.
+
+    - Job FAILED: dung 1 trong 2 caller song song reclaim duoc.
+    - Job PROCESSING moi: khong ai reclaim duoc.
+    - Job PROCESSING qua han: reclaim duoc (request cu chet giua chung).
+    """
+    import threading
+
+    from odoo_governed.server.jobs import IngestionJob, new_job_id
+
+    _k, _t, job_store = pg_kernel
+
+    # 1) FAILED: 2 caller song song -> dung 1 thang.
+    job = job_store.insert(
+        IngestionJob(
+            job_id=new_job_id(),
+            env="sandbox",
+            idempotency_key="pg-takeover-failed",
+            doc_kind="vendor_bill",
+            source_channel="t",
+            status="FAILED",
+        )
+    )
+    wins = [0, 0]
+    barrier = threading.Barrier(3)
+
+    def racer(i: int) -> None:
+        barrier.wait()
+        wins[i] = int(job_store.try_takeover(job.job_id, stale_after_s=300))
+
+    threads = [threading.Thread(target=racer, args=(i,)) for i in range(2)]
+    for t in threads:
+        t.start()
+    barrier.wait()
+    for t in threads:
+        t.join(timeout=30)
+    assert sum(wins) == 1, f"mong doi dung 1 winner, nhan {wins}"
+
+    # 2) Job vua tro thanh PROCESSING (fresh) -> khong reclaim duoc.
+    assert job_store.try_takeover(job.job_id, stale_after_s=300) is False
+
+    # 3) Job PROCESSING qua han -> reclaim duoc.
+    with psycopg.connect(conninfo, autocommit=True) as conn, conn.cursor() as cur:
+        cur.execute(
+            "UPDATE ingestion_jobs SET updated_at = NOW() - interval '1 hour' WHERE job_id=%s",
+            (job.job_id,),
+        )
+    assert job_store.try_takeover(job.job_id, stale_after_s=300) is True
+    assert job_store.get_by_id(job.job_id).status == "PROCESSING"
