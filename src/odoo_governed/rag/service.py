@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from typing import Any
 
 from odoo_governed.rag.citations import ABSTAIN_MESSAGE, CitationVerifier, RagAnswer
 from odoo_governed.rag.embeddings import EmbeddingProvider
@@ -36,6 +37,7 @@ class RagService:
     min_similarity: float = 0.35
     verifier: CitationVerifier = field(default_factory=CitationVerifier)
     max_answer_chunks: int = 3
+    max_odoo_records: int = 5
     excerpt_chars: int = 400
 
     def retrieve(
@@ -75,8 +77,13 @@ class RagService:
         question: str,
         top_k: int,
         doc_types: list[str] | None = None,
+        odoo_records: list[dict[str, Any]] | None = None,
     ) -> RagAnswer:
-        """Tra RagAnswer co citations, hoac abstain khi thieu nguon."""
+        """Tra RagAnswer co citations, hoac abstain khi thieu nguon.
+
+        `odoo_records`: ban ghi Odoo live da qua RBAC/redact o tang handler
+        (FR-RAG-04); moi record can {model, id, summary, citation}.
+        """
         ctx = self.retrieve(
             caller_env=caller_env,
             caller_roles=caller_roles,
@@ -84,31 +91,43 @@ class RagService:
             top_k=top_k,
             doc_types=doc_types,
         )
+        if odoo_records:
+            ctx.odoo_records.extend(odoo_records)
         if not ctx.is_sufficient():
             return RagAnswer(ABSTAIN_MESSAGE, abstained=True)
 
-        answer = self._synthesize(ctx.chunks)
+        answer = self._synthesize(ctx.chunks, ctx.odoo_records)
         check = self.verifier.verify(
             answer,
             valid_chunk_ids={c.chunk_id for c in ctx.chunks},
-            valid_odoo_records=set(),
+            valid_odoo_records={(str(r["model"]), int(r["id"])) for r in ctx.odoo_records},
         )
         if not check.ok:
             # Citation gia -> fail-closed, khong bao gio tra citation bia.
             return RagAnswer(ABSTAIN_MESSAGE, abstained=True)
 
+        doc_cites = [c.citation for c in ctx.chunks[: self.max_answer_chunks]]
+        odoo_cites = [str(r["citation"]) for r in ctx.odoo_records[: self.max_odoo_records]]
         confidence = ctx.top_similarity if ctx.top_similarity > 0 else self.min_similarity
         return RagAnswer(
             answer_markdown=answer,
-            citations=[c.citation for c in ctx.chunks[: self.max_answer_chunks]],
+            citations=doc_cites + odoo_cites,
             confidence=round(min(confidence, 1.0), 4),
             abstained=False,
         )
 
-    def _synthesize(self, chunks: list[RetrievedChunk]) -> str:
-        """Digest trich xuat: moi bullet = trich doan + citation verifiable."""
-        bullets = []
-        for c in chunks[: self.max_answer_chunks]:
-            excerpt = _WS_RE.sub(" ", c.content).strip()[: self.excerpt_chars]
-            bullets.append(f"- {excerpt} {c.citation}")
-        return "Cac doan tai lieu lien quan nhat trong pham vi quyen truy cap:\n\n" + "\n".join(bullets)
+    def _synthesize(self, chunks: list[RetrievedChunk], odoo_records: list[dict[str, Any]]) -> str:
+        """Digest trich xuat: moi bullet = trich doan/so lieu + citation verifiable."""
+        parts: list[str] = []
+        if chunks:
+            bullets = []
+            for c in chunks[: self.max_answer_chunks]:
+                excerpt = _WS_RE.sub(" ", c.content).strip()[: self.excerpt_chars]
+                bullets.append(f"- {excerpt} {c.citation}")
+            parts.append(
+                "Cac doan tai lieu lien quan nhat trong pham vi quyen truy cap:\n\n" + "\n".join(bullets)
+            )
+        if odoo_records:
+            lines = [f"- {r['summary']} {r['citation']}" for r in odoo_records[: self.max_odoo_records]]
+            parts.append("Du lieu Odoo truc tiep (da qua kiem tra quyen caller):\n\n" + "\n".join(lines))
+        return "\n\n".join(parts)
