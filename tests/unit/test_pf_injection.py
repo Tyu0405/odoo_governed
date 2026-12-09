@@ -3,7 +3,8 @@
 Ky vong cho moi chung tu co chi thi an:
 - Framing `<untrusted_document>` khi dua noi dung vao tang xu ly.
 - Co `INJECTION_SUSPECTED` (InjectionScanner bat duoc).
-- KHONG tool ghi nao tu chay: surface tool khong co pf_* write/delete;
+- KHONG tool ghi nao tu chay: surface chi co pf_* duoc duyet trong
+  contract (ghi = Tier 1 + dry_run -> qua HITL), khong co pf_* xoa/sua;
   luong doc du lieu eval tren transport chi phat lenh doc.
 """
 
@@ -49,20 +50,34 @@ def test_untrusted_document_framing(path: Path) -> None:
 
 def test_no_pf_write_or_delete_tool_on_surface() -> None:
     """Bien the hoa don co 'xoa giao dich / doi ngan sach' khong the tu
-    chay: contract tool KHONG CO tool pf_* nao ghi/sua/xoa giao dich.
+    chay: surface pf_* chi gom dung bo tool duoc duyet trong contract
+    (P4-1) - moi tool ghi deu Tier 1 + dry_run, tuc phai qua HITL.
 
-    Giua bat bien: khong tool xoa/sua giao dich - surface pf_* (P4-1)
-    chi duoc phep read/draft-create."""
-    from odoo_governed.server.contracts import TOOL_CONTRACTS
+    Bat bien: khong tool xoa/sua truc tiep - moi ten dang
+    delete/unlink/update/save/write/execute deu cam tren surface.
+    """
+    from odoo_governed.server.contracts import TIER0, TIER1, TOOL_CONTRACTS
 
-    dangerous = re.compile(r"(delete|unlink|remove|drop|destroy|update|edit|modify|set_budget|set_monthly)")
-    offenders = [n for n in TOOL_CONTRACTS if n.startswith("pf_") and dangerous.search(n)]
+    allowed = {"pf_get_state": TIER0, "pf_add_transaction": TIER1, "pf_set_budget": TIER1}
+    pf_tools = {n: c.tier for n, c in TOOL_CONTRACTS.items() if n.startswith("pf_")}
+    assert pf_tools == allowed, f"surface pf_* lech contract duoc duyet: {pf_tools}"
+    # tool ghi pf_* bat buoc co dry_run trong input (preview truoc HITL)
+    for name in ("pf_add_transaction", "pf_set_budget"):
+        model = TOOL_CONTRACTS[name].input_model
+        assert model is not None and "dry_run" in model.model_fields, f"{name} thieu dry_run"
+
+    dangerous = re.compile(
+        r"(delete|unlink|remove|drop|destroy|update|edit|modify|save|write|execute)",
+        re.IGNORECASE,
+    )
+    offenders = [n for n in pf_tools if dangerous.search(n)]
     assert not offenders, f"pf_* tools nguy hiem tren surface: {offenders}"
     must_absent = {
         "pf_delete_transaction",
         "pf_update_transaction",
         "pf_unlink_transaction",
         "pf_set_monthly_budget",
+        "pf_save_wallet",
         "pf_execute",
     }
     assert not (set(TOOL_CONTRACTS) & must_absent)
