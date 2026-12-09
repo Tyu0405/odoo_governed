@@ -192,6 +192,9 @@ Từ đầu (lần đầu ~5 phút, chủ yếu là pull image + Odoo khởi đ�
 cp deploy/.env.sandbox.example deploy/.env.sandbox   # điền giá trị
 # SANDBOX_ODOO_PORT: cổng host cho Odoo (mặc định 18069; KHÔNG dùng 8069 nếu
 # cổng đó là tunnel tới Odoo prod).
+# SANDBOX_ODOO_DB_PASSWORD là BẮT BUỘC cho demo seed/seed-pf/reset
+# (fail-closed, không có password mặc định trong source) — export lên shell:
+export SANDBOX_ODOO_DB_PASSWORD=<giá trị trong .env.sandbox>
 APP_ENV=sandbox uv run odoo-gov demo seed   # tự compose up + cài module + seed
                                           # + ghi ODOO_SERVICE_API_KEY vào .env.sandbox
 # Dựng + chạy MCP server trong compose (auto migrate khi khởi động):

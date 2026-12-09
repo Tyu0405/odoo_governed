@@ -4,9 +4,17 @@ from __future__ import annotations
 
 import subprocess
 
+import pytest
+
 import odoo_governed.cli.demo as demo
 import odoo_governed.cli.main as cli_main
 from odoo_governed.config import Settings
+
+
+@pytest.fixture(autouse=True)
+def _sandbox_db_pw(monkeypatch) -> None:
+    """SANDBOX_ODOO_DB_PASSWORD la bat buoc - khong co default trong source."""
+    monkeypatch.setenv("SANDBOX_ODOO_DB_PASSWORD", "test_only_pw")
 
 
 def _sandbox_settings() -> Settings:
@@ -97,6 +105,16 @@ def test_demo_seed_pf_full_fake_flow(monkeypatch, tmp_path, capsys) -> None:
     assert "PF_USER_B_API_KEY=KB2" in env_text
     # khong in API key ra stdout
     assert "KA1" not in capsys.readouterr().out
+
+
+def test_demo_seed_pf_needs_db_password(monkeypatch, tmp_path, capsys) -> None:
+    """Co addons dir hop le nhung thieu SANDBOX_ODOO_DB_PASSWORD -> fail-closed."""
+    monkeypatch.setenv("ODOO_EXTRA_ADDONS_PATH", str(_fake_addons_dir(tmp_path)))
+    monkeypatch.delenv("SANDBOX_ODOO_DB_PASSWORD", raising=False)
+    monkeypatch.setattr(demo.shutil, "which", lambda n: "/usr/bin/docker")
+    code = demo.demo_seed_pf(_sandbox_settings())
+    assert code == 2
+    assert "SANDBOX_ODOO_DB_PASSWORD" in capsys.readouterr().err
 
 
 def test_cli_demo_seed_pf_dispatch(monkeypatch, capsys) -> None:

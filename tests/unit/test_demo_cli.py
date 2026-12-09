@@ -4,8 +4,16 @@ from __future__ import annotations
 
 import subprocess
 
+import pytest
+
 import odoo_governed.cli.demo as demo
 from odoo_governed.config import Settings
+
+
+@pytest.fixture(autouse=True)
+def _sandbox_db_pw(monkeypatch) -> None:
+    """SANDBOX_ODOO_DB_PASSWORD la bat buoc - khong co default trong source."""
+    monkeypatch.setenv("SANDBOX_ODOO_DB_PASSWORD", "test_only_pw")
 
 
 def test_check_local_url() -> None:
@@ -148,3 +156,37 @@ def test_demo_reset_flow(monkeypatch, capsys) -> None:
     )
     code = demo.demo_reset(_sandbox_settings(), odoo_env="sandbox")
     assert code == 0
+
+
+def test_demo_seed_needs_db_password(monkeypatch, capsys) -> None:
+    """Thieu SANDBOX_ODOO_DB_PASSWORD -> DEMO_ERROR fail-closed (khong default)."""
+    monkeypatch.delenv("SANDBOX_ODOO_DB_PASSWORD", raising=False)
+    monkeypatch.setattr(demo.shutil, "which", lambda n: "/usr/bin/docker")
+    code = demo.demo_seed(_sandbox_settings())
+    assert code == 2
+    assert "SANDBOX_ODOO_DB_PASSWORD" in capsys.readouterr().err
+
+
+def test_db_password_placeholder_change_me_rejected(monkeypatch, capsys) -> None:
+    """Gia tri CHANGE_ME trong env cung bi tu choi nhu chua dat."""
+    monkeypatch.setenv("SANDBOX_ODOO_DB_PASSWORD", "CHANGE_ME")
+    code = demo.demo_seed(_sandbox_settings())
+    assert code == 2
+    assert "SANDBOX_ODOO_DB_PASSWORD" in capsys.readouterr().err
+
+
+def test_demo_reset_needs_db_password(monkeypatch, capsys) -> None:
+    monkeypatch.delenv("SANDBOX_ODOO_DB_PASSWORD", raising=False)
+    code = demo.demo_reset(_sandbox_settings(), odoo_env="sandbox")
+    assert code == 2
+    assert "SANDBOX_ODOO_DB_PASSWORD" in capsys.readouterr().err
+
+
+def test_odoo_db_args_fail_closed(monkeypatch) -> None:
+    """Backstop: _odoo_db_args tu raise neu thieu env (ke ca khi bo qua check)."""
+    monkeypatch.delenv("SANDBOX_ODOO_DB_PASSWORD", raising=False)
+    with pytest.raises(RuntimeError, match="SANDBOX_ODOO_DB_PASSWORD"):
+        demo._odoo_db_args()
+    monkeypatch.setenv("SANDBOX_ODOO_DB_PASSWORD", "pw1")
+    args = demo._odoo_db_args()
+    assert args[args.index("--db_password") + 1] == "pw1"
