@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     max_document_bytes: int = Field(default=15 * 1024 * 1024, alias="MAX_DOCUMENT_BYTES")
     high_value_threshold: float = Field(default=50_000_000.0, alias="HIGH_VALUE_THRESHOLD")
     kill_switch_cache_ttl: float = Field(default=2.0, alias="KILL_SWITCH_CACHE_TTL")
+    # Job ingestion ket o PROCESSING qua so giay nay (request cu chet giua
+    # chung) thi request sau duoc reclaim nguyen tu (NFR-02).
+    job_stale_processing_s: float = Field(default=300.0, alias="JOB_STALE_PROCESSING_S")
 
     # --- RAG ---
     rag_min_similarity: float = Field(default=0.35, alias="RAG_MIN_SIMILARITY")

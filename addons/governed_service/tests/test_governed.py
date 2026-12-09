@@ -67,6 +67,45 @@ class TestGovernedSecurity(TransactionCase):
         with self.assertRaises(AccessError):
             self.svc_env["res.users"].create({"login": "hax", "name": "x"})
 
+    def _draft_order(self):
+        return self.env["sale.order"].create({"partner_id": self.env.ref("base.res_partner_1").id})
+
+    def test_cannot_confirm_sale_order(self):
+        # TC-SEC-02: record rule khong chan duoc method doi trang thai ->
+        # python guard bat buoc AccessError cho moi duong confirm.
+        order = self._draft_order()
+        with self.assertRaises(AccessError):
+            self.svc_env["sale.order"].browse(order.id).action_confirm()
+        self.assertEqual(order.state, "draft")
+
+    def test_cannot_quotation_send(self):
+        order = self._draft_order()
+        with self.assertRaises(AccessError):
+            self.svc_env["sale.order"].browse(order.id).action_quotation_send()
+
+    def test_cannot_write_state_bypass(self):
+        # Bypass method: ghi truc tiep state='sale'/'posted' phai bi chan.
+        order = self._draft_order()
+        with self.assertRaises(AccessError):
+            self.svc_env["sale.order"].browse(order.id).write({"state": "sale"})
+        self.assertEqual(order.state, "draft")
+        with self.assertRaises(AccessError):
+            self.svc_env["sale.order"].create(
+                {"partner_id": self.env.ref("base.res_partner_1").id, "state": "sale"}
+            )
+
+    def test_cannot_post_move(self):
+        move = self.env["account.move"].create(
+            {
+                "move_type": "in_invoice",
+                "partner_id": self.env.ref("base.res_partner_1").id,
+                "invoice_line_ids": [(0, 0, {"name": "t", "quantity": 1, "price_unit": 1})],
+            }
+        )
+        with self.assertRaises(AccessError):
+            self.svc_env["account.move"].browse(move.id).action_post()
+        self.assertEqual(move.state, "draft")
+
     def test_message_post_note_only(self):
         lead = self.env["crm.lead"].create({"name": "t", "tag_ids": [(4, self.tag.id)]})
         msg = (
@@ -80,3 +119,30 @@ class TestGovernedSecurity(TransactionCase):
             )
         )
         self.assertTrue(msg)
+
+    def test_sudo_env_bypasses_guard_for_internal_code(self):
+        # env.su (sudo) = code noi bo Odoo chay trong luong svc (vd helper
+        # he thong) -> guard phai BO QUA, khong chan nham. Guard chi ap cho
+        # call JSON-2 truc tiep cua svc (env.su=False).
+        order = self._draft_order()
+        order.with_user(self.svc).sudo().action_confirm()
+        self.assertEqual(order.state, "sale")
+
+    def test_cannot_set_won_lead(self):
+        lead = self.env["crm.lead"].create({"name": "t", "tag_ids": [(4, self.tag.id)]})
+        with self.assertRaises(AccessError):
+            self.svc_env["crm.lead"].browse(lead.id).action_set_won()
+
+    def test_cannot_set_lost_lead(self):
+        lead = self.env["crm.lead"].create({"name": "t", "tag_ids": [(4, self.tag.id)]})
+        with self.assertRaises(AccessError):
+            self.svc_env["crm.lead"].browse(lead.id).action_set_lost()
+
+    def test_cannot_write_stage_won_lead(self):
+        lead = self.env["crm.lead"].create({"name": "t", "tag_ids": [(4, self.tag.id)]})
+        won_stage = self.env["crm.stage"].search([("is_won", "=", True)], limit=1)
+        if not won_stage:
+            self.skipTest("chua co crm.stage is_won")
+        with self.assertRaises(AccessError):
+            self.svc_env["crm.lead"].browse(lead.id).write({"stage_id": won_stage.id})
+        self.assertNotEqual(lead.stage_id, won_stage)

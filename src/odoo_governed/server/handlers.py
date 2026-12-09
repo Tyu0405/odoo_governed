@@ -7,6 +7,8 @@ TUYET DOI khong post/confirm/unlink/payment/email/execute_kw.
 from __future__ import annotations
 
 import base64
+import contextlib
+import time
 from typing import Any
 
 from odoo_governed.adapters.odoo.client import OdooAdapter
@@ -22,7 +24,7 @@ from odoo_governed.policy.killswitch import KillSwitch
 from odoo_governed.rag.citations import ABSTAIN_MESSAGE
 from odoo_governed.rag.odoo_live import extract_odoo_intents, fetch_odoo_live, odoo_citation
 from odoo_governed.rag.service import RagService
-from odoo_governed.server.jobs import IngestionJob, IngestionJobStore, new_job_id
+from odoo_governed.server.jobs import IngestionJob, IngestionJobStore, JobConflictError, new_job_id
 from odoo_governed.server.kernel import Handler, HandlerResult
 
 ALLOWED_MIME = {"application/pdf", "image/png", "image/jpeg", "text/plain", "message/rfc822"}
@@ -30,6 +32,11 @@ ALLOWED_MIME = {"application/pdf", "image/png", "image/jpeg", "text/plain", "mes
 # Khi khong co PolicyEngine (test construct thu cong): chi cho 2 nhom doc
 # du lieu it nhay cam nhat, fail-closed voi orders/bills.
 _LIVE_FALLBACK_TOOLS = frozenset({"search_products", "search_partners"})
+
+# Request song song cung idempotency_key: cho request dang chay toi da
+# _IDEM_WAIT_S roi replay ket qua (TC-SEC-06); qua han -> loi ro rang.
+_IDEM_WAIT_S = 30.0
+_IDEM_POLL_S = 0.15
 
 
 def _redact_rows(rows: list[dict[str, Any]], fields: list[str]) -> list[dict[str, Any]]:
@@ -255,6 +262,67 @@ class Handlers:
             odoo_record_id=job.odoo_record_id,
         )
 
+    def _begin_job(self, job: IngestionJob) -> tuple[IngestionJob, IngestionJob | None]:
+        """Dat placeholder PROCESSING (chot UNIQUE env+idempotency_key).
+
+        Tra (job_de_tiep_tuc, job_replay|None): neu trung key, cho request
+        dang chay toi da _IDEM_WAIT_S roi tra job COMPLETED de caller replay -
+        khong bao gio tao draft thu 2 (TC-SEC-06, NFR-02).
+        """
+        try:
+            self._jobs.insert(job)
+            return job, None
+        except JobConflictError:
+            pass
+        deadline = time.monotonic() + _IDEM_WAIT_S
+        while time.monotonic() < deadline:
+            existing = self._jobs.get_by_idempotency_key(job.env, job.idempotency_key)
+            if existing is None:
+                time.sleep(_IDEM_POLL_S)
+                continue
+            if existing.status in ("PROCESSING", "FAILED"):
+                # FAILED -> retry tren job cu; PROCESSING qua
+                # job_stale_processing_s (request cu chet giua chung) ->
+                # takeover. Ca 2 reclaim NGUYEN TU (conditional update) de
+                # 2 request song song khong cung tao draft (TC-SEC-06).
+                if self._jobs.try_takeover(existing.job_id, self._s.job_stale_processing_s):
+                    existing.status = "PROCESSING"
+                    existing.trace_id = ""
+                    return existing, None
+                time.sleep(_IDEM_POLL_S)
+                continue
+            if existing.status == "COMPLETED":
+                return job, existing
+            if existing.status == "DUPLICATE_DETECTED":
+                raise GovernedError(
+                    ErrorCode.DUPLICATE_DETECTED,
+                    "Phat hien hoa don trung lap",
+                    detail={
+                        "job_id": existing.job_id,
+                        "existing_move_id": existing.odoo_record_id,
+                    },
+                )
+            if existing.status == "NEEDS_TRIAGE":
+                raise GovernedError(
+                    ErrorCode.NEEDS_TRIAGE,
+                    "Khong khop duoc nha cung cap - khong tu tao res.partner (MVP)",
+                    detail={"job_id": existing.job_id, "warnings": existing.warnings},
+                )
+            return job, existing
+        raise GovernedError(
+            ErrorCode.VALIDATION_ERROR,
+            "Request cung idempotency_key dang duoc xu ly - thu lai sau",
+        )
+
+    def _fail_job(self, job: IngestionJob) -> None:
+        """Danh FAILED placeholder khi handler loi giua chung (cho phep retry)."""
+        if job.status != "PROCESSING":
+            return
+        job.status = "FAILED"
+        with contextlib.suppress(Exception):
+            if self._jobs.get_by_id(job.job_id) is not None:
+                self._jobs.update(job)
+
     def _scan_content(self, text: str) -> list[str]:
         hits = self._scanner.scan(text)
         return ["INJECTION_SUSPECTED"] if hits else []
@@ -283,113 +351,135 @@ class Handlers:
             source_filename=args["filename"],
             status="PROCESSING",
         )
-        self._jobs.insert(job)
+        persisted = False
 
-        # Injection scan tren noi dung tho (TC-SEC-05)
-        warnings = self._scan_content(file_bytes.decode("utf-8", errors="replace"))
+        def _persist() -> HandlerResult | None:
+            """Insert placeholder lan dau can ghi job; replay neu request song
+            song cung idempotency_key da hoan tat (TC-SEC-06)."""
+            nonlocal job, persisted
+            if persisted:
+                return None
+            job, replay = self._begin_job(job)
+            persisted = True
+            return self._replay(replay) if replay is not None else None
 
-        # Boc tach theo schema strict (FR-DOC-03)
-        bill = self._extractor.extract_vendor_bill(file_bytes, filename=args["filename"])
+        try:
+            # Injection scan tren noi dung tho (TC-SEC-05)
+            warnings = self._scan_content(file_bytes.decode("utf-8", errors="replace"))
 
-        # FR-DOC-04: math check
-        warnings += check_bill_math(bill, high_value_threshold=self._s.high_value_threshold)
+            # Boc tach theo schema strict (FR-DOC-03)
+            bill = self._extractor.extract_vendor_bill(file_bytes, filename=args["filename"])
 
-        # FR-DOC-05a: doi chieu vendor tren Odoo that (vat -> email -> name;
-        # chi chap nhan ung vien duy nhat; khong tu tao res.partner)
-        match = self._odoo.find_vendor_partner(
-            vat=bill.vendor_vat, email=bill.vendor_email, name=bill.vendor_name
-        )
-        partner = match["partner"]
-        if partner is None:
-            job.status = "NEEDS_TRIAGE"
-            job.warnings = [*warnings, "VENDOR_UNMATCHED"]
-            self._jobs.update(job)
-            raise GovernedError(
-                ErrorCode.NEEDS_TRIAGE,
-                "Khong khop duoc nha cung cap - khong tu tao res.partner (MVP)",
-                detail={
-                    "job_id": job.job_id,
-                    "warnings": job.warnings,
-                    "candidates": len(match["candidates"]),
-                },
+            # FR-DOC-04: math check
+            warnings += check_bill_math(bill, high_value_threshold=self._s.high_value_threshold)
+
+            # FR-DOC-05a: doi chieu vendor tren Odoo that (vat -> email -> name;
+            # chi chap nhan ung vien duy nhat; khong tu tao res.partner)
+            match = self._odoo.find_vendor_partner(
+                vat=bill.vendor_vat, email=bill.vendor_email, name=bill.vendor_name
             )
-        if match["matched_by"] != "vat":
-            warnings = [*warnings, f"VENDOR_MATCHED_BY_{str(match['matched_by']).upper()}"]
+            partner = match["partner"]
+            if partner is None:
+                job.status = "NEEDS_TRIAGE"
+                job.warnings = [*warnings, "VENDOR_UNMATCHED"]
+                if replay_resp := _persist():
+                    return replay_resp
+                self._jobs.update(job)
+                raise GovernedError(
+                    ErrorCode.NEEDS_TRIAGE,
+                    "Khong khop duoc nha cung cap - khong tu tao res.partner (MVP)",
+                    detail={
+                        "job_id": job.job_id,
+                        "warnings": job.warnings,
+                        "candidates": len(match["candidates"]),
+                    },
+                )
+            if match["matched_by"] != "vat":
+                warnings = [*warnings, f"VENDOR_MATCHED_BY_{str(match['matched_by']).upper()}"]
 
-        # FR-DOC-05b: duplicate check
-        dups = self._odoo.find_duplicate_bill(
-            int(partner["id"]), bill.invoice_ref, bill.invoice_date, bill.grand_total
-        )
-        if dups:
-            job.status = "DUPLICATE_DETECTED"
-            job.warnings = [*warnings, "POSSIBLE_DUPLICATE"]
-            self._jobs.update(job)
-            raise GovernedError(
-                ErrorCode.DUPLICATE_DETECTED,
-                "Phat hien hoa don trung lap",
-                detail={"job_id": job.job_id, "existing_move_id": dups[0]["id"]},
+            # FR-DOC-05b: duplicate check
+            dups = self._odoo.find_duplicate_bill(
+                int(partner["id"]), bill.invoice_ref, bill.invoice_date, bill.grand_total
             )
+            if dups:
+                job.status = "DUPLICATE_DETECTED"
+                job.warnings = [*warnings, "POSSIBLE_DUPLICATE"]
+                if replay_resp := _persist():
+                    return replay_resp
+                self._jobs.update(job)
+                raise GovernedError(
+                    ErrorCode.DUPLICATE_DETECTED,
+                    "Phat hien hoa don trung lap",
+                    detail={"job_id": job.job_id, "existing_move_id": dups[0]["id"]},
+                )
 
-        if args.get("dry_run"):
-            return HandlerResult(
-                data={
-                    "dry_run": True,
+            if args.get("dry_run"):
+                # dry_run khong tao gi: job chua persist -> tra ngay.
+                return HandlerResult(
+                    data={
+                        "dry_run": True,
+                        "partner_id": partner["id"],
+                        "extraction": bill.model_dump(),
+                        "job_id": job.job_id,
+                    },
+                    warnings=warnings,
+                )
+
+            if replay_resp := _persist():
+                return replay_resp
+
+            # FR-DOC-06: tao draft + attach + note tren Odoo that.
+            move_id = self._odoo.create_draft_vendor_bill(
+                {
                     "partner_id": partner["id"],
-                    "extraction": bill.model_dump(),
-                    "job_id": job.job_id,
-                },
-                warnings=warnings,
+                    "ref": bill.invoice_ref,
+                    "invoice_date": bill.invoice_date,
+                    "invoice_date_due": bill.due_date or bill.invoice_date,
+                    "currency_id": bill.currency,
+                    "invoice_line_ids": [
+                        [
+                            0,
+                            0,
+                            {
+                                "name": ln.description,
+                                "quantity": ln.quantity,
+                                "price_unit": ln.unit_price,
+                            },
+                        ]
+                        for ln in bill.lines
+                    ],
+                }
+            )
+            self._odoo.create_attachment(
+                {
+                    "name": args["filename"],
+                    "res_model": "account.move",
+                    "res_id": move_id,
+                    "datas": args["file_base64"],
+                }
+            )
+            self._odoo.post_internal_note(
+                "account.move",
+                move_id,
+                f"AI draft | warnings={warnings} | idem={key}",
             )
 
-        # FR-DOC-06: tao draft + attach + note tren Odoo that.
-        move_id = self._odoo.create_draft_vendor_bill(
-            {
-                "partner_id": partner["id"],
-                "ref": bill.invoice_ref,
-                "invoice_date": bill.invoice_date,
-                "invoice_date_due": bill.due_date or bill.invoice_date,
-                "currency_id": bill.currency,
-                "invoice_line_ids": [
-                    [
-                        0,
-                        0,
-                        {
-                            "name": ln.description,
-                            "quantity": ln.quantity,
-                            "price_unit": ln.unit_price,
-                        },
-                    ]
-                    for ln in bill.lines
-                ],
-            }
-        )
-        self._odoo.create_attachment(
-            {
-                "name": args["filename"],
-                "res_model": "account.move",
-                "res_id": move_id,
-                "datas": args["file_base64"],
-            }
-        )
-        self._odoo.post_internal_note(
-            "account.move",
-            move_id,
-            f"AI draft | warnings={warnings} | idem={key}",
-        )
+            job.status = "COMPLETED"
+            job.odoo_model = "account.move"
+            job.odoo_record_id = move_id
+            job.warnings = warnings
+            job.extracted_payload = bill.model_dump()
+            self._jobs.update(job)
 
-        job.status = "COMPLETED"
-        job.odoo_model = "account.move"
-        job.odoo_record_id = move_id
-        job.warnings = warnings
-        job.extracted_payload = bill.model_dump()
-        self._jobs.update(job)
-
-        return HandlerResult(
-            data={"draft_move_id": move_id, "job_id": job.job_id, "partner_id": partner["id"]},
-            warnings=warnings,
-            odoo_model="account.move",
-            odoo_record_id=move_id,
-        )
+            return HandlerResult(
+                data={"draft_move_id": move_id, "job_id": job.job_id, "partner_id": partner["id"]},
+                warnings=warnings,
+                odoo_model="account.move",
+                odoo_record_id=move_id,
+            )
+        except Exception:
+            self._fail_job(job)
+            raise
 
     def create_draft_vendor_bill(self, _ctx: CallerContext, args: dict[str, Any]) -> HandlerResult:
         key = args["idempotency_key"]
@@ -412,51 +502,59 @@ class Handlers:
                 data={"dry_run": True, "partner_id": args["partner_id"], "lines": len(args["lines"])}
             )
 
-        move_id = self._odoo.create_draft_vendor_bill(
-            {
-                "partner_id": args["partner_id"],
-                "ref": args["invoice_ref"],
-                "invoice_date": args["invoice_date"],
-                "invoice_date_due": args.get("due_date") or args["invoice_date"],
-                "invoice_line_ids": [
-                    [
-                        0,
-                        0,
-                        {
-                            "name": ln["description"],
-                            "quantity": ln["quantity"],
-                            "price_unit": ln["unit_price"],
-                        },
-                    ]
-                    for ln in args["lines"]
-                ],
-            }
-        )
-        if args.get("attachment_base64"):
-            self._odoo.create_attachment(
-                {
-                    "name": f"bill_{args['invoice_ref']}",
-                    "res_model": "account.move",
-                    "res_id": move_id,
-                    "datas": args["attachment_base64"],
-                }
-            )
-        self._odoo.post_internal_note(
-            "account.move", move_id, f"AI draft | idem={key} | warnings={args.get('warnings', [])}"
-        )
-
         job = IngestionJob(
             job_id=new_job_id(),
             env=self._s.app_env,
             idempotency_key=key,
             doc_kind="vendor_bill",
             source_channel="manual",
-            status="COMPLETED",
-            odoo_model="account.move",
-            odoo_record_id=move_id,
+            status="PROCESSING",
             warnings=list(args.get("warnings", [])),
         )
-        self._jobs.insert(job)
+        job, replay = self._begin_job(job)
+        if replay is not None:
+            return self._replay(replay)
+        try:
+            move_id = self._odoo.create_draft_vendor_bill(
+                {
+                    "partner_id": args["partner_id"],
+                    "ref": args["invoice_ref"],
+                    "invoice_date": args["invoice_date"],
+                    "invoice_date_due": args.get("due_date") or args["invoice_date"],
+                    "invoice_line_ids": [
+                        [
+                            0,
+                            0,
+                            {
+                                "name": ln["description"],
+                                "quantity": ln["quantity"],
+                                "price_unit": ln["unit_price"],
+                            },
+                        ]
+                        for ln in args["lines"]
+                    ],
+                }
+            )
+            if args.get("attachment_base64"):
+                self._odoo.create_attachment(
+                    {
+                        "name": f"bill_{args['invoice_ref']}",
+                        "res_model": "account.move",
+                        "res_id": move_id,
+                        "datas": args["attachment_base64"],
+                    }
+                )
+            self._odoo.post_internal_note(
+                "account.move", move_id, f"AI draft | idem={key} | warnings={args.get('warnings', [])}"
+            )
+        except Exception:
+            self._fail_job(job)
+            raise
+
+        job.status = "COMPLETED"
+        job.odoo_model = "account.move"
+        job.odoo_record_id = move_id
+        self._jobs.update(job)
         return HandlerResult(
             data={"draft_move_id": move_id, "job_id": job.job_id},
             warnings=list(args.get("warnings", [])),
@@ -481,99 +579,117 @@ class Handlers:
             source_channel=args["source_channel"],
             status="PROCESSING",
         )
-        self._jobs.insert(job)
+        persisted = False
 
-        rfq = self._extractor.extract_rfq(content)
+        def _persist() -> HandlerResult | None:
+            nonlocal job, persisted
+            if persisted:
+                return None
+            job, replay = self._begin_job(job)
+            persisted = True
+            return self._replay(replay) if replay is not None else None
 
-        # FR-DOC-07: doi chieu partner (email -> phone -> ten) tren Odoo that.
-        partner_match = self._odoo.find_contact_partner(
-            email=rfq.email, phone=rfq.phone, name=rfq.company_name
-        )
-        partner = partner_match["partner"]
+        try:
+            rfq = self._extractor.extract_rfq(content)
 
-        # FR-DOC-07: khop product theo SKU truoc, roi ten; khong bia SKU/gia.
-        matched_items: list[dict[str, Any]] = []
-        unmatched_items: list[str] = []
-        for item in rfq.requested_items:
-            pm = self._odoo.match_product(item.sku_or_name)
-            if pm["product"]:
-                matched_items.append({"product": pm["product"], "quantity": item.quantity})
-            else:
-                unmatched_items.append(item.sku_or_name)
-        if unmatched_items:
-            warnings = [*warnings, "PRODUCT_UNMATCHED"]
-        if rfq.requested_items and partner is None:
-            warnings = [*warnings, "PARTNER_UNMATCHED"]
-
-        if args.get("dry_run"):
-            return HandlerResult(
-                data={
-                    "dry_run": True,
-                    "extraction": rfq.model_dump(),
-                    "job_id": job.job_id,
-                    "partner": partner,
-                    "matched_products": len(matched_items),
-                    "unmatched_items": unmatched_items,
-                },
-                warnings=warnings,
+            # FR-DOC-07: doi chieu partner (email -> phone -> ten) tren Odoo that.
+            partner_match = self._odoo.find_contact_partner(
+                email=rfq.email, phone=rfq.phone, name=rfq.company_name
             )
+            partner = partner_match["partner"]
 
-        lead_id = self._odoo.create_draft_crm_lead(
-            {
-                "name": rfq.summary or rfq.company_name or "AI RFQ",
-                "partner_id": partner["id"] if partner else None,
-                "contact_name": rfq.contact_name,
-                "email_from": rfq.email,
-                "phone": rfq.phone,
-                "description": rfq.summary,
-            }
-        )
+            # FR-DOC-07: khop product theo SKU truoc, roi ten; khong bia SKU/gia.
+            matched_items: list[dict[str, Any]] = []
+            unmatched_items: list[str] = []
+            for item in rfq.requested_items:
+                pm = self._odoo.match_product(item.sku_or_name)
+                if pm["product"]:
+                    matched_items.append({"product": pm["product"], "quantity": item.quantity})
+                else:
+                    unmatched_items.append(item.sku_or_name)
+            if unmatched_items:
+                warnings = [*warnings, "PRODUCT_UNMATCHED"]
+            if rfq.requested_items and partner is None:
+                warnings = [*warnings, "PARTNER_UNMATCHED"]
 
-        # FR-DOC-08: chi tao sale.order draft khi khop partner VA >=1 san pham.
-        order_id: int | None = None
-        if args.get("create_quotation_if_matched") and partner and matched_items:
-            order_id = self._odoo.create_draft_quotation(
+            if args.get("dry_run"):
+                # dry_run khong tao gi: job chua persist -> tra ngay.
+                return HandlerResult(
+                    data={
+                        "dry_run": True,
+                        "extraction": rfq.model_dump(),
+                        "job_id": job.job_id,
+                        "partner": partner,
+                        "matched_products": len(matched_items),
+                        "unmatched_items": unmatched_items,
+                    },
+                    warnings=warnings,
+                )
+
+            if replay_resp := _persist():
+                return replay_resp
+
+            lead_id = self._odoo.create_draft_crm_lead(
                 {
-                    "partner_id": partner["id"],
-                    "opportunity_id": lead_id,
-                    "order_line": [
-                        [
-                            0,
-                            0,
-                            {
-                                "product_id": m["product"]["id"],
-                                "product_uom_qty": m["quantity"],
-                                "price_unit": m["product"]["list_price"],
-                            },
-                        ]
-                        for m in matched_items
-                    ],
+                    "name": rfq.summary or rfq.company_name or "AI RFQ",
+                    "partner_id": partner["id"] if partner else None,
+                    "contact_name": rfq.contact_name,
+                    "email_from": rfq.email,
+                    "phone": rfq.phone,
+                    "description": rfq.summary,
                 }
             )
 
-        note = f"AI draft | warnings={warnings} | idem={key}" + (
-            f" | unmatched={unmatched_items}" if unmatched_items else ""
-        )
-        self._odoo.post_internal_note("crm.lead", lead_id, note)
-        if order_id:
-            self._odoo.post_internal_note("sale.order", order_id, f"AI draft | idem={key} | lead=#{lead_id}")
+            # FR-DOC-08: chi tao sale.order draft khi khop partner VA >=1 san pham.
+            order_id: int | None = None
+            if args.get("create_quotation_if_matched") and partner and matched_items:
+                order_id = self._odoo.create_draft_quotation(
+                    {
+                        "partner_id": partner["id"],
+                        "opportunity_id": lead_id,
+                        "order_line": [
+                            [
+                                0,
+                                0,
+                                {
+                                    "product_id": m["product"]["id"],
+                                    "product_uom_qty": m["quantity"],
+                                    "price_unit": m["product"]["list_price"],
+                                },
+                            ]
+                            for m in matched_items
+                        ],
+                    }
+                )
 
-        job.status = "COMPLETED"
-        job.odoo_model = "crm.lead"
-        job.odoo_record_id = lead_id
-        job.warnings = warnings
-        job.extracted_payload = rfq.model_dump()
-        self._jobs.update(job)
+            note = f"AI draft | warnings={warnings} | idem={key}" + (
+                f" | unmatched={unmatched_items}" if unmatched_items else ""
+            )
+            self._odoo.post_internal_note("crm.lead", lead_id, note)
+            if order_id:
+                self._odoo.post_internal_note(
+                    "sale.order", order_id, f"AI draft | idem={key} | lead=#{lead_id}"
+                )
 
-        data: dict[str, Any] = {"draft_lead_id": lead_id, "job_id": job.job_id}
-        if order_id:
-            data["draft_order_id"] = order_id
-        return HandlerResult(
-            data=data,
-            warnings=warnings,
-            odoo_model="crm.lead",
-            odoo_record_id=lead_id,
-        )
+            job.status = "COMPLETED"
+            job.odoo_model = "crm.lead"
+            job.odoo_record_id = lead_id
+            job.warnings = warnings
+            job.extracted_payload = rfq.model_dump()
+            self._jobs.update(job)
+
+            data: dict[str, Any] = {"draft_lead_id": lead_id, "job_id": job.job_id}
+            if order_id:
+                data["draft_order_id"] = order_id
+            return HandlerResult(
+                data=data,
+                warnings=warnings,
+                odoo_model="crm.lead",
+                odoo_record_id=lead_id,
+            )
+        except Exception:
+            self._fail_job(job)
+            raise
 
     def create_draft_crm_lead(self, _ctx: CallerContext, args: dict[str, Any]) -> HandlerResult:
         key = args["idempotency_key"]
@@ -584,30 +700,38 @@ class Handlers:
         if args.get("dry_run"):
             return HandlerResult(data={"dry_run": True, "name": args["name"]})
 
-        lead_id = self._odoo.create_draft_crm_lead(
-            {
-                "name": args["name"],
-                "partner_id": args.get("partner_id"),
-                "contact_name": args.get("contact_name"),
-                "email_from": args.get("email"),
-                "phone": args.get("phone"),
-                "description": args.get("description", ""),
-                # adapter tu gan tag `ai-draft` (FR-DOC-08)
-            }
-        )
-        self._odoo.post_internal_note("crm.lead", lead_id, f"AI draft | idem={key}")
-
         job = IngestionJob(
             job_id=new_job_id(),
             env=self._s.app_env,
             idempotency_key=key,
             doc_kind="crm_rfq",
             source_channel="manual",
-            status="COMPLETED",
-            odoo_model="crm.lead",
-            odoo_record_id=lead_id,
+            status="PROCESSING",
         )
-        self._jobs.insert(job)
+        job, replay = self._begin_job(job)
+        if replay is not None:
+            return self._replay(replay)
+        try:
+            lead_id = self._odoo.create_draft_crm_lead(
+                {
+                    "name": args["name"],
+                    "partner_id": args.get("partner_id"),
+                    "contact_name": args.get("contact_name"),
+                    "email_from": args.get("email"),
+                    "phone": args.get("phone"),
+                    "description": args.get("description", ""),
+                    # adapter tu gan tag `ai-draft` (FR-DOC-08)
+                }
+            )
+            self._odoo.post_internal_note("crm.lead", lead_id, f"AI draft | idem={key}")
+        except Exception:
+            self._fail_job(job)
+            raise
+
+        job.status = "COMPLETED"
+        job.odoo_model = "crm.lead"
+        job.odoo_record_id = lead_id
+        self._jobs.update(job)
         return HandlerResult(
             data={"draft_lead_id": lead_id, "job_id": job.job_id},
             odoo_model="crm.lead",
@@ -632,40 +756,52 @@ class Handlers:
                 warnings=warnings,
             )
 
-        order_id = self._odoo.create_draft_quotation(
-            {
-                "partner_id": args["partner_id"],
-                "opportunity_id": args.get("lead_id"),
-                "order_line": [
-                    [
-                        0,
-                        0,
-                        {
-                            "product_id": ln["product_id"],
-                            "product_uom_qty": ln["quantity"],
-                            **({"price_unit": ln["price_unit"]} if ln.get("price_unit") is not None else {}),
-                        },
-                    ]
-                    for ln in verified
-                ],
-            }
-        )
-        if args.get("note"):
-            self._odoo.post_internal_note("sale.order", order_id, args["note"])
-        self._odoo.post_internal_note("sale.order", order_id, f"AI draft | idem={key}")
-
         job = IngestionJob(
             job_id=new_job_id(),
             env=self._s.app_env,
             idempotency_key=key,
             doc_kind="crm_rfq",
             source_channel="manual",
-            status="COMPLETED",
-            odoo_model="sale.order",
-            odoo_record_id=order_id,
+            status="PROCESSING",
             warnings=warnings,
         )
-        self._jobs.insert(job)
+        job, replay = self._begin_job(job)
+        if replay is not None:
+            return self._replay(replay)
+        try:
+            order_id = self._odoo.create_draft_quotation(
+                {
+                    "partner_id": args["partner_id"],
+                    "opportunity_id": args.get("lead_id"),
+                    "order_line": [
+                        [
+                            0,
+                            0,
+                            {
+                                "product_id": ln["product_id"],
+                                "product_uom_qty": ln["quantity"],
+                                **(
+                                    {"price_unit": ln["price_unit"]}
+                                    if ln.get("price_unit") is not None
+                                    else {}
+                                ),
+                            },
+                        ]
+                        for ln in verified
+                    ],
+                }
+            )
+            if args.get("note"):
+                self._odoo.post_internal_note("sale.order", order_id, args["note"])
+            self._odoo.post_internal_note("sale.order", order_id, f"AI draft | idem={key}")
+        except Exception:
+            self._fail_job(job)
+            raise
+
+        job.status = "COMPLETED"
+        job.odoo_model = "sale.order"
+        job.odoo_record_id = order_id
+        self._jobs.update(job)
         return HandlerResult(
             data={"draft_order_id": order_id, "job_id": job.job_id},
             warnings=warnings,

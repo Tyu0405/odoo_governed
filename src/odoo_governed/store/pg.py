@@ -14,7 +14,7 @@ from odoo_governed.errors import ErrorCode, GovernedError
 from odoo_governed.policy.killswitch import FlagState
 from odoo_governed.rag.retrieval import FTS_SQL, VECTOR_SQL, RetrievedChunk
 from odoo_governed.rag.store import ChunkInsert, ChunkRow, RagDocMeta, RagDocRecord
-from odoo_governed.server.jobs import IngestionJob
+from odoo_governed.server.jobs import IngestionJob, JobConflictError
 
 # Cot embedding trong migrations/0001_init.sql la vector(1024) - moi embedder
 # phai khop dung dim nay, loi ro rang thay vi Postgres bao vector mismatch.
@@ -182,28 +182,31 @@ class PostgresJobStore:
         return self._to_job(row) if row else None
 
     def insert(self, job: IngestionJob) -> IngestionJob:
-        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
-            cur.execute(
-                "INSERT INTO ingestion_jobs (job_id, env, idempotency_key, doc_kind, "
-                "source_channel, source_filename, status, extracted_payload, warnings, "
-                "odoo_model, odoo_record_id, hitl_status, trace_id) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                (
-                    job.job_id,
-                    job.env,
-                    job.idempotency_key,
-                    job.doc_kind,
-                    job.source_channel,
-                    job.source_filename,
-                    job.status,
-                    json.dumps(job.extracted_payload) if job.extracted_payload else None,
-                    json.dumps(job.warnings),
-                    job.odoo_model,
-                    job.odoo_record_id,
-                    job.hitl_status,
-                    job.trace_id,
-                ),
-            )
+        try:
+            with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+                cur.execute(
+                    "INSERT INTO ingestion_jobs (job_id, env, idempotency_key, doc_kind, "
+                    "source_channel, source_filename, status, extracted_payload, warnings, "
+                    "odoo_model, odoo_record_id, hitl_status, trace_id) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                    (
+                        job.job_id,
+                        job.env,
+                        job.idempotency_key,
+                        job.doc_kind,
+                        job.source_channel,
+                        job.source_filename,
+                        job.status,
+                        json.dumps(job.extracted_payload) if job.extracted_payload else None,
+                        json.dumps(job.warnings),
+                        job.odoo_model,
+                        job.odoo_record_id,
+                        job.hitl_status,
+                        job.trace_id,
+                    ),
+                )
+        except psycopg.errors.UniqueViolation as exc:
+            raise JobConflictError(f"Trung (env, idempotency_key): {job.idempotency_key}") from exc
         return job
 
     def update(self, job: IngestionJob) -> None:
@@ -222,6 +225,23 @@ class PostgresJobStore:
                     job.job_id,
                 ),
             )
+
+    def try_takeover(self, job_id: str, stale_after_s: float) -> bool:
+        """Reclaim nguyen tu: UPDATE co dieu kien, kiem rowcount (TC-SEC-06).
+
+        Chi thang khi job dang FAILED, hoac PROCESSING ma updated_at qua
+        `stale_after_s` giay (request cu chet giua chung - NFR-02).
+        """
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "UPDATE ingestion_jobs SET status='PROCESSING', trace_id='', "
+                "updated_at=NOW() WHERE job_id=%s AND ("
+                "  status='FAILED' OR (status='PROCESSING' AND "
+                "  updated_at < NOW() - make_interval(secs => %s))"
+                ")",
+                (job_id, stale_after_s),
+            )
+            return cur.rowcount == 1
 
 
 _DOC_COLS = (
