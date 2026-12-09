@@ -223,6 +223,39 @@
             </table>
             <div class="empty-note" id="keys-empty" hidden>No API keys match.</div>
           </div>
+
+          <div class="settings-row" style="margin-top:28px">
+            <div class="settings-desc">
+              <h2 class="section-title">User Odoo Credentials (pf_*)</h2>
+              <p class="cell-note">
+                Map scoped key &rarr; API key Odoo per-user tren profile odoo_nh. Write-only:
+                luu AES-256-GCM bang ADMIN_MASTER_KEY, GET chi tra masked. expires_at bat buoc.
+              </p>
+              <div class="summary-box" id="creds-note"></div>
+            </div>
+            <div>
+              <div class="modal-actions" style="margin-bottom:10px">
+                <button class="btn btn-primary" id="attach-cred-btn">Attach Credential</button>
+              </div>
+              <div class="table-wrap">
+                <table class="data" id="creds-table">
+                  <thead>
+                    <tr>
+                      <th>Scoped Key</th>
+                      <th>Odoo Login</th>
+                      <th class="num-r">UID</th>
+                      <th>API Key</th>
+                      <th>Expires</th>
+                      <th>Status</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody id="creds-tbody"></tbody>
+                </table>
+                <div class="empty-note" id="creds-empty" hidden>No Odoo credentials attached.</div>
+              </div>
+            </div>
+          </div>
         </section>
 
         <!-- ============ Screen 4: AI Extractor & Egress ============ -->

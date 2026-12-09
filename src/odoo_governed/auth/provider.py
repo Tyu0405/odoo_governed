@@ -55,4 +55,5 @@ class ApiKeyAuthProvider:
             role=record.caller_role,
             env=record.env,
             scopes=frozenset(),
+            key_id=record.key_id,
         )

@@ -176,6 +176,7 @@ class AdminService:
         set_extractor: Callable[[Any], None] | None = None,
         reset_fn: Callable[[Settings, str | None], int] | None = None,
         zdr_transport: httpx.BaseTransport | None = None,
+        credential_store: Any = None,
     ) -> None:
         self._s = settings
         self._flags = flag_store
@@ -190,6 +191,7 @@ class AdminService:
         self._set_extractor = set_extractor
         self._reset_fn = reset_fn or self._default_reset
         self._zdr_transport = zdr_transport
+        self._cred_store = credential_store
 
     # ---------- audit ----------
 
@@ -466,6 +468,126 @@ class AdminService:
             started=started,
         )
         return {"key_id": key_id, "is_active": False}
+
+    # ---------- user Odoo credentials (pf_* per-user) ----------
+
+    def _require_cred_store(self) -> Any:
+        if self._cred_store is None:
+            raise GovernedError(ErrorCode.VALIDATION_ERROR, "credential store chua cau hinh")
+        return self._cred_store
+
+    @staticmethod
+    def _cred_public(r: Any) -> dict[str, Any]:
+        """GET chi tra masked - KHONG BAO GIO tra api_key_enc hay plaintext."""
+        return {
+            "scoped_key_id": r.scoped_key_id,
+            "odoo_login": r.odoo_login,
+            "odoo_uid": r.odoo_uid,
+            "api_key_masked": r.api_key_masked,
+            "expires_at": r.expires_at.isoformat() if r.expires_at else None,
+            "is_expired": r.is_expired(),
+            "created_at": r.created_at.isoformat() if r.created_at else None,
+            "rotated_at": r.rotated_at.isoformat() if r.rotated_at else None,
+        }
+
+    def list_credentials(self) -> dict[str, Any]:
+        store = self._require_cred_store()
+        return {"credentials": [self._cred_public(r) for r in store.list(self._s.app_env)]}
+
+    def attach_credential(
+        self,
+        *,
+        scoped_key_id: str,
+        odoo_login: str,
+        odoo_uid: int,
+        odoo_api_key: str,
+        expires_at: datetime | None,
+    ) -> dict[str, Any]:
+        """Gan/xoay API key Odoo cho 1 scoped key. Write-only: plaintext chi
+        di qua ma hoa AES-256-GCM; response + audit khong bao gio chua key."""
+        from odoo_governed.auth.odoo_credentials import UserOdooCredential
+
+        started = time.monotonic()
+        store = self._require_cred_store()
+        if not (odoo_login or "").strip():
+            raise GovernedError(ErrorCode.VALIDATION_ERROR, "odoo_login bat buoc")
+        if not isinstance(odoo_uid, int) or isinstance(odoo_uid, bool) or odoo_uid <= 0:
+            raise GovernedError(ErrorCode.VALIDATION_ERROR, "odoo_uid phai la so nguyen > 0")
+        if not (odoo_api_key or "").strip():
+            raise GovernedError(ErrorCode.VALIDATION_ERROR, "odoo_api_key bat buoc")
+        if expires_at is None:
+            raise GovernedError(
+                ErrorCode.VALIDATION_ERROR,
+                "expires_at BAT BUOC - key Odoo khong co han bi tu choi",
+            )
+        if expires_at <= datetime.now(UTC):
+            raise GovernedError(ErrorCode.VALIDATION_ERROR, "expires_at phai o tuong lai")
+
+        # Scoped key phai ton tai + dang active - khong gan credential cho key ao.
+        record = None
+        for k in self._keys.list_keys(self._s.app_env):
+            if k.key_id == scoped_key_id:
+                record = k
+                break
+        if record is None or not record.is_active:
+            raise GovernedError(
+                ErrorCode.VALIDATION_ERROR,
+                f"scoped key {scoped_key_id} khong ton tai hoac da revoke",
+            )
+
+        master = self._s.admin_master_key.get_secret_value()
+        if not master:
+            self._audit(
+                "credential_attach",
+                {"scoped_key_id": scoped_key_id, "odoo_login": odoo_login},
+                decision="DENY",
+                status="BLOCKED",
+                deny_reason="ADMIN_MASTER_KEY chua cau hinh",
+                started=started,
+            )
+            raise GovernedError(
+                ErrorCode.VALIDATION_ERROR,
+                "ADMIN_MASTER_KEY chua cau hinh - tu choi luu credential (fail-closed)",
+            )
+        rotating = store.get(scoped_key_id, self._s.app_env) is not None
+        cred = UserOdooCredential(
+            scoped_key_id=scoped_key_id,
+            env=self._s.app_env,
+            odoo_login=odoo_login.strip(),
+            odoo_uid=odoo_uid,
+            api_key_enc=encrypt_secret(master, odoo_api_key.strip()),
+            api_key_masked=mask_secret(odoo_api_key.strip()),
+            expires_at=expires_at,
+        )
+        store.put(cred)
+        self._audit(
+            "credential_rotate" if rotating else "credential_attach",
+            {
+                "scoped_key_id": scoped_key_id,
+                "odoo_login": cred.odoo_login,
+                "odoo_uid": cred.odoo_uid,
+                "api_key_masked": cred.api_key_masked,
+                "expires_at": expires_at.isoformat(),
+            },
+            started=started,
+        )
+        return self._cred_public(store.get(scoped_key_id, self._s.app_env))
+
+    def revoke_credential(self, *, scoped_key_id: str, reason: str = "") -> dict[str, Any]:
+        """Thu hoi credential: xoa khoi store - pf_* fail-closed ngay sau do."""
+        started = time.monotonic()
+        store = self._require_cred_store()
+        if not store.delete(scoped_key_id, self._s.app_env):
+            raise GovernedError(
+                ErrorCode.VALIDATION_ERROR,
+                f"khong tim thay credential cho scoped key {scoped_key_id}",
+            )
+        self._audit(
+            "credential_revoke",
+            {"scoped_key_id": scoped_key_id, "reason": reason},
+            started=started,
+        )
+        return {"scoped_key_id": scoped_key_id, "revoked": True}
 
     # ---------- egress config ----------
 

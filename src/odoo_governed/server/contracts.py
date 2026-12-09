@@ -139,6 +139,29 @@ class PostInternalNoteIn(_StrictIn):
     body_text: str = Field(min_length=1, max_length=5000)
 
 
+# ---------- Personal Finance (addon hsoft_personal_finance, profile odoo_nh) ----------
+
+
+class PfGetStateIn(_StrictIn):
+    month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
+class PfAddTransactionIn(_StrictIn):
+    tx_type: Literal["income", "expense", "transfer"]
+    amount: float = Field(gt=0)
+    wallet_id: int = Field(gt=0)
+    dest_wallet_id: int | None = Field(default=None, gt=0)
+    category_id: int | None = Field(default=None, gt=0)
+    tx_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    note: str | None = Field(default=None, max_length=500)
+    dry_run: bool = False
+
+
+class PfSetBudgetIn(_StrictIn):
+    limit_amount: float = Field(ge=0)
+    dry_run: bool = False
+
+
 @dataclass(frozen=True)
 class ToolContract:
     """Contract 1 tool: ten, tier, input model, mo ta, ma loi co the tra."""
@@ -255,6 +278,28 @@ TOOL_CONTRACTS: dict[str, ToolContract] = {
             "Ghi mail.mt_note len ban draft (partner_ids=[], khong email).",
             (*_COMMON, "POLICY_VIOLATION", "ODOO_UNAVAILABLE"),
         ),
+        # ---- Personal Finance (profile odoo_nh, credential per-user) ----
+        ToolContract(
+            "pf_get_state",
+            TIER0,
+            PfGetStateIn,
+            "So thu chi ca nhan: search_read pf.wallet/category/budget/transaction theo thang.",
+            (*_COMMON, "ODOO_UNAVAILABLE"),
+        ),
+        ToolContract(
+            "pf_add_transaction",
+            TIER1,
+            PfAddTransactionIn,
+            "Them giao dich qua pf.transaction.quick_add_transaction (co dry_run).",
+            (*_COMMON, "ODOO_UNAVAILABLE"),
+        ),
+        ToolContract(
+            "pf_set_budget",
+            TIER1,
+            PfSetBudgetIn,
+            "Dat han muc chi thang qua quick_set_monthly_budget (co dry_run).",
+            (*_COMMON, "ODOO_UNAVAILABLE"),
+        ),
     ]
 }
 
@@ -273,6 +318,10 @@ FORBIDDEN_TOOL_NAMES: frozenset[str] = frozenset(
         "unlink_record",
         "delete_record",
         "raw_sql",
+        # pf_*: tuyet doi khong tool xoa/sua giao dich hay sua vi
+        "pf_delete_transaction",
+        "pf_save_wallet",
+        "pf_update_transaction",
     }
 )
 

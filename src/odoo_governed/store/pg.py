@@ -765,3 +765,89 @@ class PostgresEgressConfigStore:
                     record.updated_by,
                 ),
             )
+
+
+class PostgresUserCredentialStore:
+    """Doc/ghi `user_odoo_credentials` (migration 0004) - write-only key."""
+
+    _COLS = (
+        "scoped_key_id::text, env, odoo_login, odoo_uid, odoo_api_key_enc, "
+        "odoo_key_masked, expires_at, created_at, rotated_at"
+    )
+
+    def __init__(self, conninfo: str) -> None:
+        self._conninfo = conninfo
+
+    @staticmethod
+    def _to_record(r: Any) -> Any:
+        from odoo_governed.auth.odoo_credentials import UserOdooCredential
+
+        return UserOdooCredential(
+            scoped_key_id=r[0],
+            env=r[1],
+            odoo_login=r[2],
+            odoo_uid=int(r[3]),
+            api_key_enc=r[4],
+            api_key_masked=r[5],
+            expires_at=r[6],
+            created_at=r[7],
+            rotated_at=r[8],
+        )
+
+    def get(self, scoped_key_id: str, env: str) -> Any:
+        try:
+            UUID(scoped_key_id)
+        except ValueError:
+            return None
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                f"SELECT {self._COLS} FROM user_odoo_credentials "  # noqa: S608 - hang cung
+                "WHERE scoped_key_id = %s AND env = %s",
+                (scoped_key_id, env),
+            )
+            r = cur.fetchone()
+        return self._to_record(r) if r else None
+
+    def put(self, record: Any) -> None:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO user_odoo_credentials (scoped_key_id, env, odoo_login, odoo_uid, "
+                "odoo_api_key_enc, odoo_key_masked, expires_at, rotated_at) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) "
+                "ON CONFLICT (scoped_key_id) DO UPDATE SET env = EXCLUDED.env, "
+                "odoo_login = EXCLUDED.odoo_login, odoo_uid = EXCLUDED.odoo_uid, "
+                "odoo_api_key_enc = EXCLUDED.odoo_api_key_enc, "
+                "odoo_key_masked = EXCLUDED.odoo_key_masked, "
+                "expires_at = EXCLUDED.expires_at, rotated_at = NOW()",
+                (
+                    record.scoped_key_id,
+                    record.env,
+                    record.odoo_login,
+                    record.odoo_uid,
+                    record.api_key_enc,
+                    record.api_key_masked,
+                    record.expires_at,
+                    record.rotated_at,
+                ),
+            )
+
+    def delete(self, scoped_key_id: str, env: str) -> bool:
+        try:
+            UUID(scoped_key_id)
+        except ValueError:
+            return False
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "DELETE FROM user_odoo_credentials WHERE scoped_key_id = %s AND env = %s",
+                (scoped_key_id, env),
+            )
+            return cur.rowcount == 1
+
+    def list(self, env: str) -> list[Any]:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                f"SELECT {self._COLS} FROM user_odoo_credentials "  # noqa: S608 - hang cung
+                "WHERE env = %s ORDER BY created_at",
+                (env,),
+            )
+            return [self._to_record(r) for r in cur.fetchall()]

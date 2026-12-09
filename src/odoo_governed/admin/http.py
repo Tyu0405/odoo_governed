@@ -409,6 +409,67 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
         except GovernedError as exc:
             return _governed_error(exc)
 
+    # ---- user Odoo credentials (pf_* per-user; GET chi tra masked) ----
+
+    @mcp.custom_route("/admin/api/credentials", methods=["GET"], include_in_schema=False)
+    async def api_credentials_list(request: Request) -> Response:
+        _s, err = _guard(request)
+        if err:
+            return err
+        try:
+            return _json({"ok": True, "data": await run_in_threadpool(service.list_credentials)})
+        except GovernedError as exc:
+            return _governed_error(exc)
+
+    @mcp.custom_route("/admin/api/credentials", methods=["PUT"], include_in_schema=False)
+    async def api_credentials_attach(request: Request) -> Response:
+        _s, err = _guard(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        try:
+            expires_raw = (body or {}).get("expires_at")
+            expires_at = parse_iso_utc(str(expires_raw)) if expires_raw else None
+            result = await run_in_threadpool(
+                service.attach_credential,
+                scoped_key_id=str((body or {}).get("scoped_key_id", "")),
+                odoo_login=str((body or {}).get("odoo_login", "")),
+                odoo_uid=int((body or {}).get("odoo_uid") or 0),
+                odoo_api_key=str((body or {}).get("odoo_api_key", "")),
+                expires_at=expires_at,
+            )
+            return _json({"ok": True, "data": result})
+        except GovernedError as exc:
+            return _governed_error(exc)
+        except (TypeError, ValueError):
+            return _error(ErrorCode.VALIDATION_ERROR, "expires_at/odoo_uid khong hop le", 400)
+
+    @mcp.custom_route(
+        "/admin/api/credentials/{scoped_key_id}/revoke",
+        methods=["POST"],
+        include_in_schema=False,
+    )
+    async def api_credentials_revoke(request: Request) -> Response:
+        _s, err = _guard(request)
+        if err:
+            return err
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        try:
+            result = await run_in_threadpool(
+                service.revoke_credential,
+                scoped_key_id=str(request.path_params["scoped_key_id"]),
+                reason=str((body or {}).get("reason", "")),
+            )
+            return _json({"ok": True, "data": result})
+        except GovernedError as exc:
+            return _governed_error(exc)
+
     @mcp.custom_route("/admin/api/egress-config", methods=["GET"], include_in_schema=False)
     async def api_egress_get(request: Request) -> Response:
         _s, err = _guard(request)

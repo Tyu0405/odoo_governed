@@ -64,6 +64,7 @@ class Runtime:
     egress_config_store: Any
     handlers: Handlers
     policy: PolicyEngine
+    credential_store: Any
 
 
 def build_runtime(
@@ -80,6 +81,8 @@ def build_runtime(
     rag_store: Any = None,
     embedder: Any = None,
     egress_config_store: Any = None,
+    credential_store: Any = None,
+    pf_resolver: Any = None,
 ) -> Runtime:
     """Dung day du runtime tu settings; cho phep inject fakes cho test."""
     audit_reader: Any
@@ -93,6 +96,7 @@ def build_runtime(
             PostgresJobStore,
             PostgresKeyStore,
             PostgresRagStore,
+            PostgresUserCredentialStore,
         )
 
         flag_store = flag_store or PostgresFlagStore(settings.database_url)
@@ -102,11 +106,13 @@ def build_runtime(
         rag_store = rag_store or PostgresRagStore(settings.database_url)
         audit_reader = PostgresAuditReader(settings.database_url)
         egress_config_store = egress_config_store or PostgresEgressConfigStore(settings.database_url)
+        credential_store = credential_store or PostgresUserCredentialStore(settings.database_url)
     else:
         from odoo_governed.admin.stores import (
             InMemoryAuditReader,
             InMemoryEgressConfigStore,
         )
+        from odoo_governed.auth.odoo_credentials import InMemoryUserCredentialStore
 
         flag_store = flag_store or InMemoryFlagStore()
         audit_store = audit_store or InMemoryAuditStore()
@@ -114,6 +120,7 @@ def build_runtime(
         job_store = job_store or InMemoryJobStore()
         audit_reader = InMemoryAuditReader(audit_store)
         egress_config_store = egress_config_store or InMemoryEgressConfigStore()
+        credential_store = credential_store or InMemoryUserCredentialStore()
 
     # Cau hinh egress do admin luu DB UU TIEN hon env (bootstrap fallback).
     from odoo_governed.admin.service import resolve_egress_config
@@ -158,6 +165,8 @@ def build_runtime(
             )
 
     killswitch = KillSwitch(flag_store, cache_ttl=settings.kill_switch_cache_ttl)
+    if pf_resolver is None:
+        pf_resolver = _build_pf_resolver(settings, credential_store)
     rate_limiter = RateLimiter(
         tier0_rpm=settings.rate_limit_tier0_rpm,
         tier1_rpm=settings.rate_limit_tier1_rpm,
@@ -194,6 +203,7 @@ def build_runtime(
         audit_stats=lambda: _audit_stats(audit_store),
         rag=rag_service,
         policy=policy,
+        pf_resolver=pf_resolver,
     )
     kernel = GovernedKernel(
         settings=settings,
@@ -219,6 +229,33 @@ def build_runtime(
         egress_config_store=egress_config_store,
         handlers=handlers,
         policy=policy,
+        credential_store=credential_store,
+    )
+
+
+def _build_pf_resolver(settings: Settings, credential_store: Any) -> Any:
+    """PfCredentialResolver chi khi ODOO_NH_BASE_URL duoc cau hinh; rong -> None
+    (handlers fail-closed ngay tai _pf_session).
+    """
+    if not settings.odoo_nh_base_url:
+        return None
+    from odoo_governed.adapters.odoo.pf_client import PfCredentialResolver
+
+    db = settings.odoo_nh_db or settings.expected_odoo_db
+
+    def _factory(api_key: str) -> OdooTransport:
+        return Json2Transport(
+            settings.odoo_nh_base_url,
+            db,
+            api_key,
+            fallback_base_url=settings.odoo_nh_fallback_url,
+        )
+
+    return PfCredentialResolver(
+        store=credential_store,
+        master_key=lambda: settings.admin_master_key.get_secret_value(),
+        transport_factory=_factory,
+        cache_ttl_s=3.0,
     )
 
 
@@ -235,6 +272,8 @@ def build_kernel(
     extractor: Any = None,
     rag_store: Any = None,
     embedder: Any = None,
+    credential_store: Any = None,
+    pf_resolver: Any = None,
 ) -> GovernedKernel:
     """Dung kernel day du tu settings; cho phep inject fakes cho test."""
     return build_runtime(
@@ -249,6 +288,8 @@ def build_kernel(
         extractor=extractor,
         rag_store=rag_store,
         embedder=embedder,
+        credential_store=credential_store,
+        pf_resolver=pf_resolver,
     ).kernel
 
 
@@ -290,4 +331,5 @@ def build_admin_service(runtime: Runtime) -> AdminService:
         adapter=runtime.adapter,
         policy=runtime.policy,
         set_extractor=runtime.handlers.set_extractor,
+        credential_store=runtime.credential_store,
     )
