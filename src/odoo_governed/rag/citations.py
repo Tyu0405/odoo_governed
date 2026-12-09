@@ -36,7 +36,14 @@ class CitationCheck:
 
 
 class CitationVerifier:
-    """Kiem tra moi citation trong answer ton tai trong context da truy xuat."""
+    """Kiem tra moi citation trong answer ton tai trong context da truy xuat.
+
+    `require_citations=True` (mac dinh): answer khong abstain bat buoc co
+    >= 1 citation hop le - fail-closed anti-hallucination (FR-RAG-05).
+    """
+
+    def __init__(self, *, require_citations: bool = True) -> None:
+        self.require_citations = require_citations
 
     def verify(
         self,
@@ -54,8 +61,9 @@ class CitationVerifier:
             (valid if cid in valid_chunk_ids else invalid).append(f"chunk:{cid}")
         for model, rec_id in odoo_cites:
             (valid if (model, int(rec_id)) in valid_odoo_records else invalid).append(f"{model}#{rec_id}")
+        missing = self.require_citations and not (doc_cites or odoo_cites)
         return CitationCheck(
-            ok=not invalid,
+            ok=not invalid and not missing,
             valid=tuple(valid),
-            invalid=tuple(invalid),
+            invalid=tuple(invalid) + (("missing_citation",) if missing else ()),
         )

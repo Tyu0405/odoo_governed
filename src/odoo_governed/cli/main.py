@@ -7,9 +7,12 @@ odoo.governed.env=sandbox VA khong co PROD_LOCK (TC-ENV-02).
 from __future__ import annotations
 
 import argparse
+import base64
+import json
 import sys
+from pathlib import Path
 
-from odoo_governed.adapters.odoo.client import OdooAdapter
+from odoo_governed.adapters.odoo.client import FakeOdooTransport, OdooAdapter
 from odoo_governed.config import Settings, get_settings
 from odoo_governed.errors import EnvMismatchFatal, GovernedError
 
@@ -132,6 +135,147 @@ def cmd_killswitch(args: argparse.Namespace) -> int:
     return 0
 
 
+def _rag_deps(settings: Settings) -> tuple:
+    """PostgresRagStore + EgressFilter + embedder theo cau hinh hien tai."""
+    from odoo_governed.egress.filter import EgressFilter
+    from odoo_governed.rag.embeddings import build_embedding_provider
+    from odoo_governed.store.pg import PostgresRagStore
+
+    if not settings.database_url:
+        raise GovernedError("VALIDATION_ERROR", "DATABASE_URL chua cau hinh")
+    egress = EgressFilter(settings.data_egress_policy)
+    embedder = build_embedding_provider(
+        settings.embedding_model,
+        dim=settings.embedding_dim,
+        egress=egress,
+        cache_dir=settings.embedding_cache_dir,
+    )
+    from odoo_governed.store.pg import check_embedding_dim
+
+    check_embedding_dim(embedder.dim)  # fail fast truoc khi cham DB
+    return PostgresRagStore(settings.database_url), embedder
+
+
+def cmd_rag(args: argparse.Namespace) -> int:
+    from odoo_governed.extract.injection import InjectionScanner
+    from odoo_governed.rag.ingest import IngestDefaults, ingest_directory, reindex_documents
+
+    settings = get_settings()
+    env = args.env or settings.app_env
+    store, embedder = _rag_deps(settings)
+
+    if args.rag_cmd == "stats":
+        docs = store.list_documents(env)
+        print(f"env={env}: {len(docs)} documents, {store.count_chunks(env)} chunks")
+        for d in docs:
+            print(
+                f"  - {d.meta.title} [{d.meta.doc_type}/{d.meta.visibility}"
+                f"{':' + ','.join(d.meta.allowed_roles) if d.meta.allowed_roles else ''}]"
+                f" model={d.embedding_model}({d.embedding_dim}d) active={d.is_active}"
+            )
+        return 0
+
+    print(f"embedding: {embedder.model_name} ({embedder.dim}d)", file=sys.stderr)
+    if args.rag_cmd == "ingest":
+        defaults = IngestDefaults(
+            doc_type=args.doc_type,
+            visibility=args.visibility,
+            allowed_roles=tuple(r.strip() for r in args.roles.split(",")) if args.roles else None,
+            version=args.version,
+        )
+        rep = ingest_directory(
+            store,
+            embedder,
+            Path(args.path),
+            env=env,
+            defaults=defaults,
+            scanner=InjectionScanner(),
+        )
+        print(
+            f"env={env}: scanned={rep.scanned_files} inserted={rep.inserted} "
+            f"updated={rep.updated} skipped={rep.skipped} chunks={rep.chunks_written}"
+        )
+        for w in rep.warnings:
+            print(f"warning: {w}", file=sys.stderr)
+        return 0
+
+    if args.rag_cmd == "reindex":
+        reindex_rep = reindex_documents(store, embedder, env)
+        print(
+            f"env={env}: reindexed {reindex_rep['docs_reindexed']} docs / "
+            f"{reindex_rep['chunks_reindexed']} chunks -> "
+            f"{reindex_rep['embedding_model']}({reindex_rep['embedding_dim']}d)"
+        )
+        return 0
+    return 2
+
+
+def _detect_doc_kind(file_bytes: bytes) -> str:
+    """Doan loai chung tu tu payload: JSON co invoice_ref -> vendor_bill; con lai -> crm_rfq."""
+    try:
+        obj = json.loads(file_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return "crm_rfq"
+    if isinstance(obj, dict) and "invoice_ref" in obj:
+        return "vendor_bill"
+    return "crm_rfq"
+
+
+def cmd_ingest(args: argparse.Namespace) -> int:
+    """Nap 1 chung tu -> extract_and_create_draft_* qua GovernedKernel day du."""
+    from odoo_governed.extract.extractor import compute_idempotency_key
+    from odoo_governed.server.bootstrap import build_kernel
+
+    settings = get_settings()
+    file_bytes = Path(args.file).read_bytes()
+    if len(file_bytes) > settings.max_document_bytes:
+        print("File vuot 15MB gioi han", file=sys.stderr)
+        return 2
+    kind = args.kind if args.kind != "auto" else _detect_doc_kind(file_bytes)
+
+    if settings.odoo_base_url:
+        adapter = _adapter_from(settings)
+    else:
+        fixtures = (
+            json.loads(Path(args.fake_fixtures).read_text(encoding="utf-8")) if args.fake_fixtures else None
+        )
+        adapter = OdooAdapter(
+            FakeOdooTransport(fixtures or {}, db=settings.expected_odoo_db or "odoo_sandbox")
+        )
+
+    api_key = settings.admin_api_key or settings.mcp_stdio_api_key
+    if not api_key:
+        print("Can ADMIN_API_KEY hoac MCP_STDIO_API_KEY de goi kernel", file=sys.stderr)
+        return 2
+
+    kernel = build_kernel(settings, adapter=adapter)
+    doc_type = "vendor_bill" if kind == "vendor_bill" else "crm_rfq"
+    key = compute_idempotency_key(settings.app_env, doc_type, file_bytes)
+    if kind == "vendor_bill":
+        resp = kernel.invoke(
+            api_key=api_key,
+            tool_name="extract_and_create_draft_vendor_bill",
+            args={
+                "idempotency_key": key,
+                "file_base64": base64.b64encode(file_bytes).decode(),
+                "filename": Path(args.file).name,
+                "source_channel": "cli_ingest",
+            },
+        )
+    else:
+        resp = kernel.invoke(
+            api_key=api_key,
+            tool_name="extract_and_create_draft_rfq",
+            args={
+                "idempotency_key": key,
+                "content_text_or_file": file_bytes.decode("utf-8", errors="replace"),
+                "source_channel": "cli_ingest",
+            },
+        )
+    print(json.dumps(resp, ensure_ascii=False, indent=2))
+    return 0 if resp.get("ok") else 1
+
+
 def cmd_demo(args: argparse.Namespace) -> int:
     from odoo_governed.cli.demo import _check_local_url, _local_odoo_url, demo_reset, demo_seed
 
@@ -186,6 +330,35 @@ def build_parser() -> argparse.ArgumentParser:
     dsub.add_parser("seed")
     dsub.add_parser("reset")
     dp.set_defaults(func=cmd_demo)
+
+    rp = sub.add_parser("rag", help="nap tai lieu RAG / reindex / stats (can DATABASE_URL)")
+    rsub = rp.add_subparsers(dest="rag_cmd", required=True)
+    ri = rsub.add_parser("ingest", help="nap de quy file .md/.txt/.json vao rag_documents+rag_chunks")
+    ri.add_argument("path", help="file hoac thu muc (vd sandbox/seed_data/sop_docs)")
+    ri.add_argument("--env", default=None, help="mac dinh = APP_ENV")
+    ri.add_argument(
+        "--doc-type",
+        default=None,
+        choices=["sop", "policy", "contract", "catalog", "invoice_archive"],
+    )
+    ri.add_argument("--visibility", default=None, choices=["public", "restricted"])
+    ri.add_argument("--roles", default=None, help="allowed_roles mac dinh, vd 'finance,admin'")
+    ri.add_argument("--version", default="1.0")
+    rr = rsub.add_parser("reindex", help="re-embed docs co embedding_model/dim khac provider hien tai")
+    rr.add_argument("--env", default=None)
+    rs = rsub.add_parser("stats", help="dem documents/chunks theo env")
+    rs.add_argument("--env", default=None)
+    rp.set_defaults(func=cmd_rag)
+
+    ip = sub.add_parser("ingest", help="nap 1 chung tu -> boc tach -> draft qua kernel")
+    ip.add_argument("file", help="duong dan file chung tu (JSON fixture / text)")
+    ip.add_argument("--kind", choices=["auto", "vendor_bill", "crm_rfq"], default="auto")
+    ip.add_argument(
+        "--fake-fixtures",
+        default=None,
+        help="JSON {model: [rows]} nap vao FakeOdooTransport (khi khong co ODOO_BASE_URL)",
+    )
+    ip.set_defaults(func=cmd_ingest)
 
     return p
 

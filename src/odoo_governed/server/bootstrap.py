@@ -53,6 +53,8 @@ def build_kernel(
     key_store: Any = None,
     job_store: Any = None,
     extractor: Any = None,
+    rag_store: Any = None,
+    embedder: Any = None,
 ) -> GovernedKernel:
     """Dung kernel day du tu settings; cho phep inject fakes cho test."""
     use_pg = bool(settings.database_url)
@@ -62,12 +64,14 @@ def build_kernel(
             PostgresFlagStore,
             PostgresJobStore,
             PostgresKeyStore,
+            PostgresRagStore,
         )
 
         flag_store = flag_store or PostgresFlagStore(settings.database_url)
         audit_store = audit_store or PostgresAuditStore(settings.database_url)
         key_store = key_store or PostgresKeyStore(settings.database_url)
         job_store = job_store or PostgresJobStore(settings.database_url)
+        rag_store = rag_store or PostgresRagStore(settings.database_url)
     else:
         flag_store = flag_store or InMemoryFlagStore()
         audit_store = audit_store or InMemoryAuditStore()
@@ -81,6 +85,32 @@ def build_kernel(
     adapter = adapter or OdooAdapter(build_odoo_transport(settings))
     auth = auth or ApiKeyAuthProvider(key_store, admin_api_key=settings.admin_api_key)
     policy = policy or load_policy(DEFAULT_POLICY_PATH)
+
+    # RAG: chi kich hoat khi co Postgres store (pgvector). Provider di qua
+    # egress filter - `local_only` chan cloud embedding (EgressBlocked).
+    rag_service: Any = None
+    if rag_store is not None or embedder is not None:
+        from odoo_governed.rag.embeddings import build_embedding_provider
+        from odoo_governed.rag.service import RagService
+        from odoo_governed.store.pg import check_embedding_dim
+
+        if embedder is None:
+            embedder = build_embedding_provider(
+                settings.embedding_model,
+                dim=settings.embedding_dim,
+                egress=egress,
+                cache_dir=settings.embedding_cache_dir,
+            )
+        if use_pg:
+            # Fail fast: dim phai khop cot vector(1024) trong migrations.
+            check_embedding_dim(embedder.dim)
+        if rag_store is not None:
+            rag_service = RagService(
+                store=rag_store,
+                embedder=embedder,
+                min_similarity=settings.rag_min_similarity,
+            )
+
     killswitch = KillSwitch(flag_store, cache_ttl=settings.kill_switch_cache_ttl)
     rate_limiter = RateLimiter(
         tier0_rpm=settings.rate_limit_tier0_rpm,
@@ -97,6 +127,7 @@ def build_kernel(
         egress=egress,
         scanner=InjectionScanner(),
         audit_stats=lambda: _audit_stats(audit_store),
+        rag=rag_service,
     )
     return GovernedKernel(
         settings=settings,

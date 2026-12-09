@@ -47,6 +47,9 @@ services:
       POSTGRES_DB: odoo_gov_sandbox
       POSTGRES_USER: odoo_gov
       POSTGRES_PASSWORD: ${SANDBOX_GOV_DB_PASSWORD:-sandbox_only_change_me}
+    ports:
+      # Publish chi tren localhost de chay `odoo-gov migrate/rag ingest` tu host.
+      - "127.0.0.1:${SANDBOX_GOV_DB_PORT:-5432}:5432"
     volumes:
       - gov-db-data:/var/lib/postgresql/data
     healthcheck:
@@ -76,7 +79,7 @@ services:
       MCP_HOST: 0.0.0.0
       MCP_PORT: "8000"
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:${SANDBOX_MCP_PORT:-8000}:8000"
     networks: [sandbox]
 
 networks:

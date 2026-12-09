@@ -19,6 +19,8 @@ from odoo_governed.extract.extractor import Extractor
 from odoo_governed.extract.injection import InjectionScanner
 from odoo_governed.extract.mathcheck import check_bill_math
 from odoo_governed.policy.killswitch import KillSwitch
+from odoo_governed.rag.citations import ABSTAIN_MESSAGE
+from odoo_governed.rag.service import RagService
 from odoo_governed.server.jobs import IngestionJob, IngestionJobStore, new_job_id
 from odoo_governed.server.kernel import Handler, HandlerResult
 
@@ -50,6 +52,7 @@ class Handlers:
         egress: EgressFilter,
         scanner: InjectionScanner | None = None,
         audit_stats: Any = None,
+        rag: RagService | None = None,
     ) -> None:
         self._s = settings
         self._odoo = adapter
@@ -59,6 +62,7 @@ class Handlers:
         self._egress = egress
         self._scanner = scanner or InjectionScanner()
         self._audit_stats = audit_stats
+        self._rag = rag
 
     # ================= Tier 0 =================
 
@@ -122,12 +126,38 @@ class Handlers:
         cites = [_odoo_citation("crm.lead", int(r["id"]), str(r.get("name", ""))) for r in rows]
         return HandlerResult(data={"leads": rows}, citations=cites)
 
-    def hybrid_rag_query(self, _ctx: CallerContext, args: dict[str, Any]) -> HandlerResult:
-        # TODO(Phase 1): noi vao pgvector retriever + CitationVerifier pipeline day du.
-        raise GovernedError(
-            ErrorCode.INSUFFICIENT_EVIDENCE,
-            "Khong du du lieu trong pham vi quyen truy cap de tra loi chinh xac (RAG store chua cau hinh)",
-            detail={"abstained": True},
+    def hybrid_rag_query(self, ctx: CallerContext, args: dict[str, Any]) -> HandlerResult:
+        if self._rag is None:
+            raise GovernedError(
+                ErrorCode.INSUFFICIENT_EVIDENCE,
+                "Khong du du lieu trong pham vi quyen truy cap de tra loi chinh xac "
+                "(RAG store chua cau hinh)",
+                detail={"abstained": True},
+            )
+        answer = self._rag.answer(
+            caller_env=ctx.env,
+            caller_roles=[ctx.role],
+            question=args["question"],
+            top_k=args["top_k"],
+            doc_types=args.get("doc_types"),
+        )
+        if answer.abstained:
+            raise GovernedError(
+                ErrorCode.INSUFFICIENT_EVIDENCE,
+                ABSTAIN_MESSAGE,
+                detail={"abstained": True},
+            )
+        # FR-RAG-04 (join Odoo live) chua trien khai - Phase sau.
+        warnings = ["ODOO_LIVE_CHUA_TICH_HOP"] if args.get("include_odoo_live") else []
+        return HandlerResult(
+            data={
+                "answer_markdown": answer.answer_markdown,
+                "confidence": answer.confidence,
+                "abstained": False,
+                "chunks_used": len(answer.citations),
+            },
+            warnings=warnings,
+            citations=answer.citations,
         )
 
     def get_ingestion_job_status(self, _ctx: CallerContext, args: dict[str, Any]) -> HandlerResult:

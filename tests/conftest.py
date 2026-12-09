@@ -19,6 +19,10 @@ from odoo_governed.extract.injection import InjectionScanner
 from odoo_governed.policy.engine import load_policy
 from odoo_governed.policy.killswitch import InMemoryFlagStore, KillSwitch
 from odoo_governed.policy.rate_limit import RateLimiter
+from odoo_governed.rag.embeddings import DeterministicFakeEmbedding
+from odoo_governed.rag.ingest import ingest_directory
+from odoo_governed.rag.service import RagService
+from odoo_governed.rag.store import InMemoryRagStore
 from odoo_governed.server.handlers import Handlers
 from odoo_governed.server.jobs import InMemoryJobStore
 from odoo_governed.server.kernel import GovernedKernel
@@ -159,6 +163,57 @@ def kernel_factory(
 @pytest.fixture
 def kernel(kernel_factory, odoo_transport) -> GovernedKernel:
     return kernel_factory(odoo_transport)
+
+
+@pytest.fixture
+def rag_store() -> InMemoryRagStore:
+    """RAG store in-memory da nap seed sop_docs (env=sandbox)."""
+    store = InMemoryRagStore()
+    ingest_directory(
+        store,
+        DeterministicFakeEmbedding(dim=64),
+        SEED_DIR / "sop_docs",
+        env="sandbox",
+    )
+    return store
+
+
+@pytest.fixture
+def kernel_with_rag(
+    settings: Settings,
+    flag_store: InMemoryFlagStore,
+    audit_store: InMemoryAuditStore,
+    job_store: InMemoryJobStore,
+    key_store: InMemoryKeyStore,
+    odoo_transport: FakeOdooTransport,
+    rag_store: InMemoryRagStore,
+) -> GovernedKernel:
+    """Kernel day du + RagService tren InMemoryRagStore + fake embedding."""
+    egress = EgressFilter("local_only")
+    killswitch = KillSwitch(flag_store, cache_ttl=0.0)
+    handlers = Handlers(
+        settings=settings,
+        adapter=OdooAdapter(odoo_transport),
+        extractor=FakeExtractor(),
+        job_store=job_store,
+        killswitch=killswitch,
+        egress=egress,
+        scanner=InjectionScanner(),
+        rag=RagService(
+            store=rag_store,
+            embedder=DeterministicFakeEmbedding(dim=64),
+            min_similarity=settings.rag_min_similarity,
+        ),
+    )
+    return GovernedKernel(
+        settings=settings,
+        auth=ApiKeyAuthProvider(key_store, admin_api_key=settings.admin_api_key),
+        policy=load_policy(POLICY_PATH),
+        killswitch=killswitch,
+        rate_limiter=RateLimiter(),
+        audit=AuditLogger(audit_store),
+        handlers=handlers.as_dict(),
+    )
 
 
 @pytest.fixture

@@ -38,8 +38,9 @@ Server này cung cấp 3 năng lực chính:
 ## Hiện trạng (Phase 1)
 
 MCP server nói chuyện được với **Odoo 19 thật** trong sandbox Docker qua
-JSON-2 API bằng service user ít quyền `svc_odoo_governed`. Lint/type/test
-xanh. Theo module trong `src/odoo_governed/`:
+JSON-2 API bằng service user ít quyền `svc_odoo_governed`; RAG + ingestion
+chạy end-to-end trên pgvector thật. Lint/type/test xanh. Theo module trong
+`src/odoo_governed/`:
 
 - `config.py` — pydantic-settings: `APP_ENV`, `EXPECTED_ODOO_DB`,
   `DATA_EGRESS_POLICY`, `PROD_LOCK`; không có default nào trỏ vào prod thật.
@@ -63,13 +64,23 @@ xanh. Theo module trong `src/odoo_governed/`:
   tag `crm.tag` `ai-draft`, user `svc_odoo_governed`, test
   `--test-tags governed_service`
   (10 test pass trên Odoo 19).
-- `rag/` — chunking, `EmbeddingProvider`, SQL hybrid retrieval
-  (HNSW + FTS + RRF + RBAC pre-filter), `CitationVerifier`.
+- `rag/` — chunking, `EmbeddingProvider` (default `deterministic-fake` cho
+  CI; `bge-m3` local qua ONNX Runtime khi `EMBEDDING_MODEL=bge-m3`, cần
+  `uv sync --extra local-embed`; `local_only` chặn provider cloud), SQL
+  hybrid retrieval (HNSW + FTS + RRF + RBAC pre-filter), `CitationVerifier`
+  (mặc định bắt buộc ≥ 1 citation cho answer không abstain), `RagService`
+  (retrieve → citation → abstain), `RagStore`
+  (in-memory + `PostgresRagStore`), `ingest` (idempotent theo SHA-256 nội
+  dung, ghi doc+chunks atomic trong 1 transaction, `reindex` khi đổi model;
+  nhan quyền chỉ đọc từ header/sidecar — `sop` không khai báo mặc định
+  public, doc_type khác fail-closed `restricted` cho finance/admin).
 - `extract/` — schema `VendorBillExtraction`/`RfqExtraction` (Pydantic strict),
   math check theo currency, scanner chống prompt injection.
 - `egress/` — `EgressFilter` thi hành `DATA_EGRESS_POLICY`.
 - `store/`, `db/` — Postgres stores (psycopg 3) + runner `migrations/*.sql`.
-- `cli/` — `odoo-gov`: `migrate`, `serve`, `keys`, `killswitch`, `demo`;
+- `cli/` — `odoo-gov`: `migrate`, `serve`, `keys`, `killswitch`, `demo`,
+  `rag ingest|reindex|stats`, `ingest` (file → bóc tách → math check →
+  idempotency → draft qua kernel);
   `demo seed` provision thật (compose up → `odoo -i governed_service` →
   `odoo shell` seed_svc/key/partners/products/stock → ghi
   `deploy/.env.sandbox`), `demo reset` xóa bản ghi AI + upsert lại (~4s),
@@ -80,10 +91,13 @@ chạy trên CI kèm job Postgres/pgvector thật.
 
 ### Chưa làm / còn là stub
 
-- **Retriever pgvector end-to-end**: SQL hybrid đã viết và có test trên PG thật,
-  nhưng `hybrid_rag_query` trong server chưa nối vào pipeline hoàn chỉnh.
+- `hybrid_rag_query` đã nối retriever + `CitationVerifier` (answer kèm
+  `[DOC: ...]` hoặc abstain `INSUFFICIENT_EVIDENCE`; RBAC lọc ngay tầng SQL),
+  còn `include_odoo_live` (join dữ liệu Odoo live) là stub → trả warning.
 - **Extractor LLM thật chưa chọn**: hiện chỉ có `FakeExtractor` đọc fixture;
-  `extract_and_create_draft_*` dùng được trong demo với file JSON theo schema.
+  `extract_and_create_draft_*` dùng được trong demo với file JSON theo schema;
+  embedding cloud (`cloud:<vendor>:<model>`) chỉ đi qua `EgressFilter`, chưa
+  triển khai gọi thật.
 - `LegacyTransport` (Odoo 17/18 XML-RPC) chỉ là placeholder.
 - Service `mcp` trong compose sandbox chưa build/verify (đã chạy server trên
   host trỏ vào Odoo container).
@@ -102,9 +116,9 @@ chạy trên CI kèm job Postgres/pgvector thật.
 
 ### Lộ trình ngắn
 
-- **Phase 1 (đang làm):** Odoo 19 JSON-2 thật trong sandbox + addon
-  least-privilege + `demo seed/reset` ghi dữ liệu thật — xong phần Odoo;
-  còn pipeline RAG + ingestion trên pgvector.
+- **Phase 1:** Odoo 19 JSON-2 thật trong sandbox + addon least-privilege +
+  `demo seed/reset` ghi dữ liệu thật + pipeline RAG + ingestion end-to-end
+  trên pgvector — xong cả hai phần, còn ghép lại vào một demo chung.
 - **Phase 2:** chọn & tích hợp LLM extractor (tôn trọng `DATA_EGRESS_POLICY`),
   audit export/archive, chuẩn bị deploy prod.
 - **Phase 3+:** hardening cho production, mở rộng transport cho phiên bản Odoo
@@ -164,6 +178,22 @@ Chạy MCP server:
 uv run odoo-gov serve --transport stdio             # Claude Desktop / Cursor
 uv run odoo-gov serve --transport streamable-http   # automation / remote client
 ```
+
+### Embedding local bge-m3 (SRS D1)
+
+`EMBEDDING_MODEL=bge-m3` chạy 100% trong process qua ONNX Runtime — không
+gửi dữ liệu ra ngoài. **Ngoại lệ egress duy nhất:** lần chạy đầu tiên (chưa
+cache) tải weight ~2.3GB từ huggingface.co — chỉ tải model, không gửi dữ
+liệu người dùng; sau khi cache thì egress = 0. Môi trường offline/airgap:
+
+```bash
+# Tai truoc tren may co mang roi copy cache sang
+hf download BAAI/bge-m3 onnx/model.onnx onnx/model.onnx_data tokenizer.json
+# hoac tro EMBEDDING_CACHE_DIR / HF_HOME toi thu muc cache da seed san
+```
+
+Nếu egress policy nghiêm ngặt tuyệt đối (kể cả tải model), dùng
+`EMBEDDING_MODEL=deterministic-fake` hoặc seed cache trước rồi chạy offline.
 
 `demo seed` / `demo reset` bị khóa cứng: chỉ chạy khi `APP_ENV=sandbox`,
 `governed.env=sandbox` trên Odoo và không có `PROD_LOCK`.
