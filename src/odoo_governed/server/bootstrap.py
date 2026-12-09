@@ -80,9 +80,11 @@ def build_kernel(
 
     allowed_hosts = {_host(settings.odoo_base_url)} if settings.odoo_base_url else set()
     if settings.extractor_provider == "openrouter" and settings.data_egress_policy == "cloud_zdr":
-        # cloud_zdr: chi endpoint extractor da khai bao trong config duoc qua.
-        # local_only KHONG duoc them vao allowlist - extractor van bi chan cung.
-        allowed_hosts.add(_host(settings.extractor_base_url))
+        # cloud_zdr: allowlist ghim cung trong code (chi openrouter.ai) -
+        # KHONG suy ra tu EXTRACTOR_BASE_URL, tranh admin mo cua cho host la.
+        from odoo_governed.extract.openrouter import EGRESS_ALLOWED_HOSTS
+
+        allowed_hosts |= EGRESS_ALLOWED_HOSTS
     egress = EgressFilter(settings.data_egress_policy, allowed_hosts=allowed_hosts)
     adapter = adapter or OdooAdapter(build_odoo_transport(settings))
     auth = auth or ApiKeyAuthProvider(key_store, admin_api_key=settings.admin_api_key)

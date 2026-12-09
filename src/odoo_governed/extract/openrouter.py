@@ -7,7 +7,7 @@ An toan (FR-MCP-04, TC-SEC-11):
   `local_only` chan cung outbound, `cloud_zdr` chi cho host trong allowlist.
 - Noi dung chung tu luon boc trong <untrusted_document>; system prompt chi
   cho phep xuat JSON, khong bao gio dinh kem `tools` trong payload.
-- Secret/PII trong text duoc redact bang audit.redactor truoc khi gui.
+- Secret/credential trong text duoc redact bang audit.redactor truoc khi gui.
 - Response validate lai bang Pydantic strict; sai schema -> VALIDATION_ERROR,
   khong tao draft.
 - Khong log API key; khong retry (POST khong idempotent).
@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from typing import Any
 
 import httpx
@@ -30,6 +31,11 @@ from odoo_governed.extract.schemas import RfqExtraction, VendorBillExtraction
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_TIMEOUT_S = 60.0
+
+# Allowlist cung cho cloud_zdr: CHI cac host nay duoc gui du lieu extraction.
+# KHONG suy ra tu EXTRACTOR_BASE_URL - admin dat host ngoai tap nay thi
+# EgressFilter chan (fail-closed), validate_startup bao loi ro.
+EGRESS_ALLOWED_HOSTS: frozenset[str] = frozenset({"openrouter.ai"})
 
 # Bat buoc trong moi request - hang so, khong phai config (khong tat duoc).
 _PROVIDER_ZDR: dict[str, Any] = {"zdr": True, "data_collection": "deny"}
@@ -49,6 +55,19 @@ _USER_INSTRUCTION = (
 )
 
 
+# Ten file la du lieu khong tin cay: chi giu ky tu an toan truoc khi chen vao
+# thuoc tinh <untrusted_document filename="..."> (tranh pha framing bang
+# `"`, `<`, `>` hoac chuoi `</untrusted_document>`).
+_UNSAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._\- ]+")
+_MAX_FILENAME_LEN = 120
+
+
+def _safe_filename(name: str, fallback: str) -> str:
+    """Tra ve ten file da sanitize: chi [A-Za-z0-9._- ] + cat do dai."""
+    cleaned = _UNSAFE_FILENAME_RE.sub("_", name)[:_MAX_FILENAME_LEN].strip(" ._")
+    return cleaned or fallback
+
+
 def _detect_mime(content: bytes, filename: str) -> str:
     """Nhan dien loai input: PDF / anh / text (email .eml di nhom text)."""
     ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
@@ -66,7 +85,7 @@ def _content_parts(content: bytes | str, filename: str) -> list[dict[str, Any]]:
 
     - PDF -> `{"type":"file","file":{"filename","file_data": data URI}}`
     - Anh -> `{"type":"image_url","image_url":{"url": data URI}}`
-    - Text/email -> `{"type":"text"}` (da redact secret/PII)
+    - Text/email -> `{"type":"text"}` (da redact secret/credential)
     Noi dung luon boc trong framing <untrusted_document>.
     """
     if isinstance(content, str):
@@ -78,7 +97,10 @@ def _content_parts(content: bytes | str, filename: str) -> list[dict[str, Any]]:
         text = str(redact_value(content.decode("utf-8", errors="replace")))
         return [{"type": "text", "text": wrap_untrusted(text)}]
 
-    safe_name = str(redact_value(filename)) or ("document.pdf" if mime == "application/pdf" else "image")
+    safe_name = _safe_filename(
+        str(redact_value(filename)),
+        "document.pdf" if mime == "application/pdf" else "image",
+    )
     b64 = base64.b64encode(content).decode("ascii")
     data_uri = f"data:{mime};base64,{b64}"
     doc_part: dict[str, Any] = (

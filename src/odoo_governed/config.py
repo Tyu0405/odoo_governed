@@ -81,6 +81,17 @@ class Settings(BaseSettings):
                 problems.append("EXTRACTOR_PROVIDER=openrouter bat buoc OPENROUTER_API_KEY")
             if not self.extractor_model:
                 problems.append("EXTRACTOR_PROVIDER=openrouter bat buoc EXTRACTOR_MODEL")
+            if self.data_egress_policy == "cloud_zdr":
+                from urllib.parse import urlparse
+
+                from odoo_governed.extract.openrouter import EGRESS_ALLOWED_HOSTS
+
+                host = (urlparse(self.extractor_base_url).hostname or "").lower()
+                if host not in EGRESS_ALLOWED_HOSTS:
+                    problems.append(
+                        f"EXTRACTOR_BASE_URL host '{host}' khong nam trong egress "
+                        "allowlist cloud_zdr (chi openrouter.ai) - bi chan fail-closed"
+                    )
         return problems
 
 
