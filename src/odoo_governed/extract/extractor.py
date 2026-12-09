@@ -9,10 +9,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 
 from odoo_governed.errors import ErrorCode, GovernedError
 from odoo_governed.extract.schemas import RfqExtraction, VendorBillExtraction
+
+if TYPE_CHECKING:
+    from odoo_governed.config import Settings
+    from odoo_governed.egress.filter import EgressFilter
 
 
 def compute_idempotency_key(env: str, doc_type: str, payload: bytes) -> str:
@@ -65,3 +69,23 @@ class FakeExtractor:
                 f"FakeExtractor: input khong phai JSON fixture ({filename})",
             ) from exc
         return RfqExtraction.model_validate(raw)
+
+
+def build_extractor(settings: Settings, egress: EgressFilter) -> Extractor:
+    """Chon extractor theo `EXTRACTOR_PROVIDER`.
+
+    - `fake` (mac dinh): FakeExtractor doc JSON fixture (sandbox/test).
+    - `openrouter`: OpenRouterExtractor qua OpenAI-compatible API; fail-fast
+      khi thieu OPENROUTER_API_KEY / EXTRACTOR_MODEL. Moi request van phai
+      qua `egress` (local_only -> EgressBlocked).
+    """
+    if settings.extractor_provider == "openrouter":
+        from odoo_governed.extract.openrouter import OpenRouterExtractor
+
+        return OpenRouterExtractor(
+            api_key=settings.openrouter_api_key.get_secret_value(),
+            model=settings.extractor_model,
+            base_url=settings.extractor_base_url,
+            egress=egress,
+        )
+    return FakeExtractor()
