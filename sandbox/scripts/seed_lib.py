@@ -77,7 +77,7 @@ def gen_api_key(svc):
             key = attempt()
             if key:
                 return key
-        except Exception as exc:  # noqa: BLE001 - thu chu ky tiep theo
+        except Exception as exc:  # thu chu ky tiep theo
             err = exc
     gov_abort("khong tao duoc API key cho svc: %r" % err)
 
@@ -155,9 +155,7 @@ def _set_stock(template, qty):
         return
     product = template.product_variant_id
     Quant = env["stock.quant"]
-    quant = Quant.search(
-        [("product_id", "=", product.id), ("location_id", "=", location.id)], limit=1
-    )
+    quant = Quant.search([("product_id", "=", product.id), ("location_id", "=", location.id)], limit=1)
     if not quant:
         quant = Quant.create(
             {"product_id": product.id, "location_id": location.id, "inventory_quantity": qty}
@@ -175,9 +173,7 @@ def ensure_accounting():
     company = env.company
     Journal = env["account.journal"]
     Account = env["account.account"]
-    acc = Account.search(
-        [("account_type", "=", "expense"), ("company_ids", "in", [company.id])], limit=1
-    )
+    acc = Account.search([("account_type", "=", "expense"), ("company_ids", "in", [company.id])], limit=1)
     if not acc:
         acc = Account.create(
             {
@@ -224,9 +220,7 @@ def ensure_accounting():
             "property_account_receivable_id": receivable.id,
         }
     )
-    jr = Journal.search(
-        [("type", "=", "purchase"), ("company_id", "=", company.id)], limit=1
-    )
+    jr = Journal.search([("type", "=", "purchase"), ("company_id", "=", company.id)], limit=1)
     if not jr:
         jr = Journal.create(
             {

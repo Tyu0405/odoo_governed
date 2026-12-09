@@ -18,9 +18,7 @@ class TestGovernedSecurity(TransactionCase):
         cls.tag = cls.env.ref("governed_service.tag_ai_draft")
 
     def test_marker_env(self):
-        self.assertEqual(
-            self.svc_env["ir.config_parameter"].get_param("governed.env"), "sandbox"
-        )
+        self.assertEqual(self.svc_env["ir.config_parameter"].get_param("governed.env"), "sandbox")
 
     def test_svc_in_group(self):
         grp = self.env.ref("governed_service.group_governed_service")
@@ -39,9 +37,7 @@ class TestGovernedSecurity(TransactionCase):
     def test_lead_requires_ai_draft_tag(self):
         with self.assertRaises(AccessError):
             self.svc_env["crm.lead"].create({"name": "no tag"})
-        lead = self.svc_env["crm.lead"].create(
-            {"name": "tagged", "tag_ids": [(4, self.tag.id)]}
-        )
+        lead = self.svc_env["crm.lead"].create({"name": "tagged", "tag_ids": [(4, self.tag.id)]})
         self.assertIn(self.tag, lead.tag_ids)
 
     def test_cannot_unlink_lead(self):
@@ -66,10 +62,14 @@ class TestGovernedSecurity(TransactionCase):
 
     def test_message_post_note_only(self):
         lead = self.env["crm.lead"].create({"name": "t", "tag_ids": [(4, self.tag.id)]})
-        msg = self.svc_env["crm.lead"].browse(lead.id).message_post(
-            body="<p>note</p>",
-            message_type="comment",
-            subtype_xmlid="mail.mt_note",
-            partner_ids=[],
+        msg = (
+            self.svc_env["crm.lead"]
+            .browse(lead.id)
+            .message_post(
+                body="<p>note</p>",
+                message_type="comment",
+                subtype_xmlid="mail.mt_note",
+                partner_ids=[],
+            )
         )
         self.assertTrue(msg)
