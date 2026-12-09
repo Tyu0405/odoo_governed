@@ -940,15 +940,18 @@ class Handlers:
         ikey = args.get("idempotency_key")
         scope = ctx.key_id or f"uid:{session.odoo_uid}"
         if ikey:
-            cached = self._pf_idem.get(ctx.env, scope, "pf_add_transaction", str(ikey))
-            if cached is not None:
-                # Replay (LangGraph node resume / client retry): tra ket qua
-                # cu - KHONG ghi lai (quick_add_transaction khong idempotent).
-                return HandlerResult(data={**cached, "idempotent_replay": True})
+            # Claim-first chong race: chi ben gianh duoc key moi ghi that;
+            # ben thua nhan replay (da ghi) hoac pending (dang ghi boi request
+            # khac) - ca hai deu KHONG ghi lan hai.
+            claim = self._pf_idem.claim(ctx.env, scope, "pf_add_transaction", str(ikey))
+            if claim.status == "replay":
+                return HandlerResult(data={**(claim.result or {}), "idempotent_replay": True})
+            if claim.status == "pending":
+                return HandlerResult(data={"idempotent_pending": True, "idempotency_key": str(ikey)})
         result = client.quick_add_transaction(payload)
         data = {"state": result}
         if ikey:
-            self._pf_idem.put(ctx.env, scope, "pf_add_transaction", str(ikey), data)
+            self._pf_idem.complete(ctx.env, scope, "pf_add_transaction", str(ikey), data)
         return HandlerResult(data=data, odoo_model="pf.transaction")
 
     def pf_set_budget(self, ctx: CallerContext, args: dict[str, Any]) -> HandlerResult:
@@ -959,13 +962,15 @@ class Handlers:
         ikey = args.get("idempotency_key")
         scope = ctx.key_id or f"uid:{session.odoo_uid}"
         if ikey:
-            cached = self._pf_idem.get(ctx.env, scope, "pf_set_budget", str(ikey))
-            if cached is not None:
-                return HandlerResult(data={**cached, "idempotent_replay": True})
+            claim = self._pf_idem.claim(ctx.env, scope, "pf_set_budget", str(ikey))
+            if claim.status == "replay":
+                return HandlerResult(data={**(claim.result or {}), "idempotent_replay": True})
+            if claim.status == "pending":
+                return HandlerResult(data={"idempotent_pending": True, "idempotency_key": str(ikey)})
         result = self._pf_client(session).quick_set_monthly_budget(limit)
         data = {"state": result, "limit_amount": limit}
         if ikey:
-            self._pf_idem.put(ctx.env, scope, "pf_set_budget", str(ikey), data)
+            self._pf_idem.complete(ctx.env, scope, "pf_set_budget", str(ikey), data)
         return HandlerResult(data=data, odoo_model="pf.transaction")
 
     def as_dict(self) -> dict[str, Handler]:

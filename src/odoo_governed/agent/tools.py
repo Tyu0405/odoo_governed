@@ -284,8 +284,14 @@ def build_agent_tools(
         )
         if not real.get("ok"):
             return _fmt_error(real)
-        # Write tra state moi nhat: sinh citation tu danh sach tx + nap lai RAG.
         data = real.get("data") or {}
+        if data.get("idempotent_pending"):
+            # Request khac dang ghi cung confirm_id - khong ghi lai, bao user cho.
+            return (
+                f"Lenh {tool_name} dang duoc xu ly boi mot luot xac nhan khac "
+                "cung confirm_id - KHONG ghi lai. Bao user cho mot lat."
+            )
+        # Write tra state moi nhat: sinh citation tu danh sach tx + nap lai RAG.
         new_state = data.get("state") or {}
         txs = new_state.get("transactions") or []
         cites = [
