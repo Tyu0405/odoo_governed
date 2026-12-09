@@ -113,20 +113,19 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
             return "", err
         if err := _check_origin(request):
             return "", err
-        if not settings.admin_api_key:
+        configured = settings.admin_api_key.get_secret_value()
+        if not configured:
             return "", _error(
                 ErrorCode.INTERNAL_ERROR,
                 "ADMIN_API_KEY chua cau hinh - /admin/api/* bi khoa (fail-closed)",
                 503,
             )
         presented = bearer_token(request)
-        if not presented or not hmac.compare_digest(
-            presented.encode("utf-8"), settings.admin_api_key.encode("utf-8")
-        ):
+        if not presented or not hmac.compare_digest(presented.encode("utf-8"), configured.encode("utf-8")):
             ip = request.client.host if request.client else "unknown"
             if not limiter.allow(ip):
                 return "", _error(
-                    "RATE_LIMITED",
+                    ErrorCode.RATE_LIMITED,
                     "Qua nhieu lan xac thuc sai - thu lai sau",
                     429,
                 )

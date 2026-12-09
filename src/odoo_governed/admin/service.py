@@ -306,7 +306,7 @@ class AdminService:
     def _admin_fp(self) -> str:
         from odoo_governed.admin.auth import admin_key_fingerprint
 
-        return admin_key_fingerprint(self._s.admin_api_key)
+        return admin_key_fingerprint(self._s.admin_api_key.get_secret_value())
 
     # ---------- kill switch ----------
 

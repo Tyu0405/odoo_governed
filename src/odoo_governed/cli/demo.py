@@ -523,7 +523,7 @@ def demo_rehearse(settings: Settings) -> int:
     }
 
     def call(role: str, tool: str, args: dict) -> dict:
-        key = keys.get(role) or settings.admin_api_key
+        key = keys.get(role) or settings.admin_api_key.get_secret_value()
         if not key or key.startswith("CHANGE_ME"):
             return {
                 "ok": False,
@@ -558,9 +558,10 @@ def demo_rehearse(settings: Settings) -> int:
     # dong bo trong request handler.
     admin_http: httpx.Client | None = None
     admin: AdminClient | None = None
-    if settings.admin_api_key and not settings.admin_api_key.startswith("CHANGE_ME"):
+    admin_key = settings.admin_api_key.get_secret_value()
+    if admin_key and not admin_key.startswith("CHANGE_ME"):
         admin_http = httpx.Client(base_url=mcp_url, timeout=120.0)
-        admin = AdminClient(admin_http, settings.admin_api_key, actor="demo-rehearse")
+        admin = AdminClient(admin_http, admin_key, actor="demo-rehearse")
 
     try:
         results = run_rehearsal(
