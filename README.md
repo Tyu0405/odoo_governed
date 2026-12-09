@@ -89,7 +89,7 @@ xanh. Theo module trong `src/odoo_governed/`:
 - `store/`, `db/` — Postgres stores (psycopg 3) + runner `migrations/*.sql`.
 - `cli/` — `odoo-gov`: `migrate`, `serve`, `keys`, `killswitch`, `demo`,
   `rag ingest|reindex|stats`, `ingest` (file → bóc tách → math check →
-  idempotency → draft qua kernel);
+  idempotency → draft qua kernel), `audit export|verify` (lưu trữ lạnh);
   `demo seed` provision thật (compose up → `odoo -i governed_service` →
   `odoo shell` seed_svc/key/partners/products/stock → ghi
   `deploy/.env.sandbox`), `demo reset` xóa bản ghi AI + upsert lại (~4s),
@@ -228,6 +228,23 @@ Nếu egress policy nghiêm ngặt tuyệt đối (kể cả tải model), dùng
 
 `demo seed` / `demo reset` bị khóa cứng: chỉ chạy khi `APP_ENV=sandbox`,
 `governed.env=sandbox` trên Odoo và không có `PROD_LOCK`.
+
+### Audit export (lưu trữ lạnh)
+
+```bash
+# Xuat audit_logs theo khoang nua mo [from, to) UTC, stream theo lo:
+odoo-gov audit export --from 2027-01-01T00:00:00Z --to 2027-02-01T00:00:00Z \
+    --out /backup/audit/2027-01 --env sandbox            # --format jsonl|jsonl.gz (mac dinh gz)
+odoo-gov audit verify /backup/audit/2027-01/manifest.json   # tinh lai sha256 + so dong
+```
+
+`--env` bắt buộc khớp `APP_ENV`. Đọc bằng tài khoản chỉ-SELECT
+(`AUDIT_EXPORT_DATABASE_URL`, role `mcp_audit_ro` từ migration 0002; fallback
+`DATABASE_URL`), transaction `READ ONLY`, ghi file tạm rồi hard-link (atomic,
+không ghi đè). `manifest.json` gồm env/from/to, số dòng, first/last, sha256 +
+bytes từng file, schema_version, exported_at, tool version. Mỗi export tự ghi
+1 dòng vào `audit_logs`; export không sửa/xóa dòng nào (TODO: xóa dữ liệu hot
+> 365 ngày sau khi verify).
 
 ## Giấy phép
 

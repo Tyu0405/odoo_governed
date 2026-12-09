@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import sys
+import time
 from pathlib import Path
 
 from odoo_governed.adapters.odoo.client import FakeOdooTransport, OdooAdapter
@@ -276,6 +278,92 @@ def cmd_ingest(args: argparse.Namespace) -> int:
     return 0 if resp.get("ok") else 1
 
 
+def _record_export_audit(
+    settings: Settings, ts_from: str, ts_to: str, result_manifest: dict, latency_ms: int
+) -> None:
+    """INSERT 1 dong audit_logs ghi nhan viec export (bang append-only)."""
+    from odoo_governed.audit.logger import AuditEntry, new_trace_id
+    from odoo_governed.store.pg import PostgresAuditStore
+
+    if not settings.database_url:
+        raise GovernedError("VALIDATION_ERROR", "DATABASE_URL chua cau hinh (can de ghi audit row)")
+    args_summary = {"env": settings.app_env, "from": ts_from, "to": ts_to}
+    entry = AuditEntry(
+        trace_id=new_trace_id(),
+        env=settings.app_env,
+        caller_id="odoo-gov-cli",
+        caller_role="admin",
+        tool_name="audit_export",
+        tool_tier="admin_control",
+        input_sha256=hashlib.sha256(json.dumps(args_summary, sort_keys=True).encode("utf-8")).hexdigest(),
+        sanitized_args={
+            "from": result_manifest["from"],
+            "to": result_manifest["to"],
+            "row_count": result_manifest["row_count"],
+            "files": {f["path"]: f["sha256"] for f in result_manifest["files"]},
+        },
+        policy_decision="ALLOW",
+        latency_ms=latency_ms,
+        status="SUCCESS",
+    )
+    PostgresAuditStore(settings.database_url).append(entry)
+
+
+def cmd_audit(args: argparse.Namespace) -> int:
+    from odoo_governed.audit.export import (
+        export_rows,
+        iter_audit_rows,
+        parse_iso_utc,
+        verify_manifest,
+    )
+
+    if args.audit_cmd == "verify":
+        problems = verify_manifest(Path(args.manifest))
+        if problems:
+            for p in problems:
+                print(f"VERIFY_FAIL: {p}", file=sys.stderr)
+            return 1
+        print(f"OK: {args.manifest}")
+        return 0
+
+    settings = get_settings()
+    if args.env != settings.app_env:
+        print(
+            f"ENV_MISMATCH: --env={args.env} khong khop APP_ENV={settings.app_env}",
+            file=sys.stderr,
+        )
+        return 2
+    ts_from = parse_iso_utc(args.ts_from)
+    ts_to = parse_iso_utc(args.ts_to)
+    if ts_from >= ts_to:
+        print("VALIDATION_ERROR: --from phai truoc --to", file=sys.stderr)
+        return 2
+    # Doc bang tai khoan chi-SELECT (AUDIT_EXPORT_DATABASE_URL), fallback DATABASE_URL.
+    read_url = settings.audit_export_database_url or settings.database_url
+    if not read_url:
+        print("DATABASE_URL chua cau hinh", file=sys.stderr)
+        return 2
+    t0 = time.monotonic()
+    result = export_rows(
+        iter_audit_rows(read_url, settings.app_env, ts_from, ts_to),
+        Path(args.out),
+        env=settings.app_env,
+        ts_from=ts_from,
+        ts_to=ts_to,
+        fmt=args.format,
+    )
+    latency_ms = int((time.monotonic() - t0) * 1000)
+    try:
+        _record_export_audit(settings, args.ts_from, args.ts_to, result.manifest, latency_ms)
+    except Exception as exc:
+        print(f"AUDIT_LOG_ERROR: khong ghi duoc audit row: {exc}", file=sys.stderr)
+        return 1
+    print(
+        f"export {result.manifest['row_count']} rows -> {result.data_path}\nmanifest: {result.manifest_path}"
+    )
+    return 0
+
+
 def cmd_demo(args: argparse.Namespace) -> int:
     from odoo_governed.cli.demo import _check_local_url, _local_odoo_url, demo_reset, demo_seed
 
@@ -324,6 +412,18 @@ def build_parser() -> argparse.ArgumentParser:
     kcl = kssub.add_parser("clear")
     kcl.add_argument("--flag", required=True)
     ksp.set_defaults(func=cmd_killswitch)
+
+    ap = sub.add_parser("audit", help="export/verify audit_logs (cold storage)")
+    asub = ap.add_subparsers(dest="audit_cmd", required=True)
+    ae = asub.add_parser("export", help="xuat audit_logs theo khoang nua mo [from, to) UTC")
+    ae.add_argument("--from", dest="ts_from", required=True, help="ISO 8601 UTC")
+    ae.add_argument("--to", dest="ts_to", required=True, help="ISO 8601 UTC, khong gom bien")
+    ae.add_argument("--out", required=True, help="thu muc output (khong ghi de file cu)")
+    ae.add_argument("--format", choices=["jsonl", "jsonl.gz"], default="jsonl.gz")
+    ae.add_argument("--env", required=True, help="phai khop APP_ENV")
+    av = asub.add_parser("verify", help="tinh lai sha256 + so dong theo manifest")
+    av.add_argument("manifest", help="duong dan manifest.json")
+    ap.set_defaults(func=cmd_audit)
 
     dp = sub.add_parser("demo", help="seed/reset sandbox (khoa tren prod)")
     dsub = dp.add_subparsers(dest="demo_cmd", required=True)
