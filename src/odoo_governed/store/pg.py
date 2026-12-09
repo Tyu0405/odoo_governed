@@ -6,11 +6,35 @@ import json
 from typing import Any
 
 import psycopg
+from psycopg.rows import dict_row
 
 from odoo_governed.audit.logger import AuditEntry
 from odoo_governed.auth.keys import ApiKeyRecord
+from odoo_governed.errors import ErrorCode, GovernedError
 from odoo_governed.policy.killswitch import FlagState
+from odoo_governed.rag.retrieval import FTS_SQL, VECTOR_SQL, RetrievedChunk
+from odoo_governed.rag.store import ChunkInsert, ChunkRow, RagDocMeta, RagDocRecord
 from odoo_governed.server.jobs import IngestionJob
+
+# Cot embedding trong migrations/0001_init.sql la vector(1024) - moi embedder
+# phai khop dung dim nay, loi ro rang thay vi Postgres bao vector mismatch.
+SCHEMA_EMBEDDING_DIM = 1024
+
+
+def check_embedding_dim(dim: int) -> None:
+    """Fail fast khi EMBEDDING_DIM khong khop schema vector(N) hien tai."""
+    if dim != SCHEMA_EMBEDDING_DIM:
+        raise GovernedError(
+            ErrorCode.VALIDATION_ERROR,
+            f"EMBEDDING_DIM={dim} khong khop schema rag_chunks.embedding "
+            f"vector({SCHEMA_EMBEDDING_DIM}) - doi model embedding hoac "
+            "them migration doi cot truoc khi dung",
+        )
+
+
+def _vec_literal(vec: list[float]) -> str:
+    """Serialize vector sang literal pgvector '[x,y,...]' (cast ::vector o SQL)."""
+    return "[" + ",".join(f"{x:.6f}" for x in vec) + "]"
 
 
 class PostgresFlagStore:
@@ -198,3 +222,299 @@ class PostgresJobStore:
                     job.job_id,
                 ),
             )
+
+
+_DOC_COLS = (
+    "doc_id::text, env, title, version, doc_type, visibility, allowed_roles, "
+    "source_uri, content_sha256, effective_date, embedding_model, embedding_dim, is_active"
+)
+
+
+class PostgresRagStore:
+    """Doc/ghi `rag_documents` + `rag_chunks` tren pgvector (FR-RAG-01/02/03)."""
+
+    def __init__(self, conninfo: str) -> None:
+        self._conninfo = conninfo
+
+    @staticmethod
+    def _to_doc(r: dict[str, Any]) -> RagDocRecord:
+        return RagDocRecord(
+            doc_id=r["doc_id"],
+            env=r["env"],
+            meta=RagDocMeta(
+                title=r["title"],
+                doc_type=r["doc_type"],
+                visibility=r["visibility"],
+                allowed_roles=tuple(r["allowed_roles"] or ()),
+                version=r["version"],
+                source_uri=r["source_uri"],
+                content_sha256=r["content_sha256"],
+                effective_date=str(r["effective_date"]) if r["effective_date"] else None,
+            ),
+            embedding_model=r["embedding_model"],
+            embedding_dim=r["embedding_dim"],
+            is_active=r["is_active"],
+        )
+
+    # ---------- documents ----------
+
+    def find_document(self, env: str, content_sha256: str, version: str) -> RagDocRecord | None:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                f"SELECT {_DOC_COLS} FROM rag_documents "  # noqa: S608 - _DOC_COLS la hang cung
+                "WHERE env = %s AND content_sha256 = %s AND version = %s",
+                (env, content_sha256, version),
+            )
+            row = cur.fetchone()
+        return self._to_doc(row) if row else None
+
+    def find_document_by_source(self, env: str, source_uri: str) -> RagDocRecord | None:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                f"SELECT {_DOC_COLS} FROM rag_documents "  # noqa: S608 - _DOC_COLS la hang cung
+                "WHERE env = %s AND source_uri = %s ORDER BY created_at DESC LIMIT 1",
+                (env, source_uri),
+            )
+            row = cur.fetchone()
+        return self._to_doc(row) if row else None
+
+    def insert_document(self, env: str, meta: RagDocMeta, *, embedding_model: str, embedding_dim: int) -> str:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO rag_documents (env, title, version, doc_type, visibility, "
+                "allowed_roles, source_uri, content_sha256, embedding_model, embedding_dim, "
+                "effective_date) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING doc_id",
+                (
+                    env,
+                    meta.title,
+                    meta.version,
+                    meta.doc_type,
+                    meta.visibility,
+                    list(meta.allowed_roles),
+                    meta.source_uri,
+                    meta.content_sha256,
+                    embedding_model,
+                    embedding_dim,
+                    meta.effective_date,
+                ),
+            )
+            row = cur.fetchone()
+        return str(row[0]) if row else ""
+
+    def update_document(self, doc_id: str, meta: RagDocMeta) -> None:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "UPDATE rag_documents SET title=%s, version=%s, doc_type=%s, visibility=%s, "
+                "allowed_roles=%s, source_uri=%s, content_sha256=%s, effective_date=%s "
+                "WHERE doc_id=%s",
+                (
+                    meta.title,
+                    meta.version,
+                    meta.doc_type,
+                    meta.visibility,
+                    list(meta.allowed_roles),
+                    meta.source_uri,
+                    meta.content_sha256,
+                    meta.effective_date,
+                    doc_id,
+                ),
+            )
+
+    def update_embedding_meta(self, doc_id: str, model: str, dim: int) -> None:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "UPDATE rag_documents SET embedding_model=%s, embedding_dim=%s WHERE doc_id=%s",
+                (model, dim, doc_id),
+            )
+
+    def save_document(
+        self,
+        env: str,
+        meta: RagDocMeta,
+        *,
+        embedding_model: str,
+        embedding_dim: int,
+        chunks: list[ChunkInsert],
+        existing_doc_id: str | None = None,
+    ) -> str:
+        """Insert/update doc + toan bo chunks trong 1 transaction (atomic).
+
+        Loi giua chung rollback het - khong bao gio de doc mang sha moi ma
+        thieu chunks (re-ingest sau do se skip va doc bien mat khoi search).
+        """
+        check_embedding_dim(embedding_dim)
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            if existing_doc_id is None:
+                cur.execute(
+                    "INSERT INTO rag_documents (env, title, version, doc_type, visibility, "
+                    "allowed_roles, source_uri, content_sha256, embedding_model, embedding_dim, "
+                    "effective_date) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING doc_id",
+                    (
+                        env,
+                        meta.title,
+                        meta.version,
+                        meta.doc_type,
+                        meta.visibility,
+                        list(meta.allowed_roles),
+                        meta.source_uri,
+                        meta.content_sha256,
+                        embedding_model,
+                        embedding_dim,
+                        meta.effective_date,
+                    ),
+                )
+                row = cur.fetchone()
+                doc_id = str(row[0]) if row else ""
+            else:
+                doc_id = existing_doc_id
+                cur.execute(
+                    "UPDATE rag_documents SET title=%s, version=%s, doc_type=%s, visibility=%s, "
+                    "allowed_roles=%s, source_uri=%s, content_sha256=%s, effective_date=%s, "
+                    "embedding_model=%s, embedding_dim=%s WHERE doc_id=%s",
+                    (
+                        meta.title,
+                        meta.version,
+                        meta.doc_type,
+                        meta.visibility,
+                        list(meta.allowed_roles),
+                        meta.source_uri,
+                        meta.content_sha256,
+                        meta.effective_date,
+                        embedding_model,
+                        embedding_dim,
+                        doc_id,
+                    ),
+                )
+                cur.execute("DELETE FROM rag_chunks WHERE doc_id=%s", (doc_id,))
+            for c in chunks:
+                cur.execute(
+                    "INSERT INTO rag_chunks (doc_id, env, chunk_index, section_title, "
+                    "page_number, content, embedding, metadata) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s::vector,%s)",
+                    (
+                        doc_id,
+                        env,
+                        c.chunk_index,
+                        c.section_title,
+                        c.page_number,
+                        c.content,
+                        _vec_literal(c.embedding),
+                        json.dumps(c.metadata),
+                    ),
+                )
+        return doc_id
+
+    def list_documents(self, env: str) -> list[RagDocRecord]:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                f"SELECT {_DOC_COLS} FROM rag_documents WHERE env = %s ORDER BY created_at",  # noqa: S608 - _DOC_COLS la hang cung
+                (env,),
+            )
+            return [self._to_doc(r) for r in cur.fetchall()]
+
+    def count_chunks(self, env: str) -> int:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute("SELECT count(*) FROM rag_chunks WHERE env = %s", (env,))
+            row = cur.fetchone()
+        return int(row[0]) if row else 0
+
+    # ---------- chunks ----------
+
+    def delete_chunks(self, doc_id: str) -> int:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute("DELETE FROM rag_chunks WHERE doc_id = %s", (doc_id,))
+            return cur.rowcount
+
+    def insert_chunk(
+        self,
+        doc_id: str,
+        env: str,
+        *,
+        chunk_index: int,
+        section_title: str | None,
+        page_number: int | None,
+        content: str,
+        embedding: list[float],
+        metadata: dict[str, Any] | None = None,
+    ) -> str:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO rag_chunks (doc_id, env, chunk_index, section_title, "
+                "page_number, content, embedding, metadata) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s::vector,%s) RETURNING chunk_id",
+                (
+                    doc_id,
+                    env,
+                    chunk_index,
+                    section_title,
+                    page_number,
+                    content,
+                    _vec_literal(embedding),
+                    json.dumps(metadata or {}),
+                ),
+            )
+            row = cur.fetchone()
+        return str(row[0]) if row else ""
+
+    def list_chunks(self, doc_id: str) -> list[ChunkRow]:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT chunk_id::text, content FROM rag_chunks WHERE doc_id = %s ORDER BY chunk_index",
+                (doc_id,),
+            )
+            return [ChunkRow(chunk_id=r[0], content=r[1]) for r in cur.fetchall()]
+
+    def update_chunk_embedding(self, chunk_id: str, embedding: list[float]) -> None:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "UPDATE rag_chunks SET embedding = %s::vector WHERE chunk_id = %s",
+                (_vec_literal(embedding), chunk_id),
+            )
+
+    # ---------- retrieval ----------
+
+    def search_vector(
+        self,
+        *,
+        query_vector: list[float],
+        caller_env: str,
+        caller_roles: list[str],
+        top_k: int,
+        max_distance: float,
+        doc_types: list[str] | None = None,
+    ) -> list[RetrievedChunk]:
+        params = {
+            "query_vec": _vec_literal(query_vector),
+            "caller_env": caller_env,
+            "caller_roles": caller_roles,
+            "top_k": top_k,
+            "max_distance": max_distance,
+            "doc_types": doc_types,
+        }
+        with psycopg.connect(self._conninfo) as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(VECTOR_SQL, params)
+            rows = cur.fetchall()
+        return [RetrievedChunk.from_row(r, float(r["score"]), similarity=float(r["score"])) for r in rows]
+
+    def search_fts(
+        self,
+        *,
+        query: str,
+        caller_env: str,
+        caller_roles: list[str],
+        top_k: int,
+        doc_types: list[str] | None = None,
+    ) -> list[RetrievedChunk]:
+        params = {
+            "query": query,
+            "caller_env": caller_env,
+            "caller_roles": caller_roles,
+            "top_k": top_k,
+            "doc_types": doc_types,
+        }
+        with psycopg.connect(self._conninfo) as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(FTS_SQL, params)
+            rows = cur.fetchall()
+        return [RetrievedChunk.from_row(r, float(r["score"]), similarity=0.0) for r in rows]

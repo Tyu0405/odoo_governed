@@ -44,6 +44,17 @@ def test_citation_verifier_rejects_fake_citations() -> None:
     assert len(check.invalid) == 2
 
 
+def test_citation_verifier_requires_at_least_one_citation() -> None:
+    """FR-RAG-05: answer khong abstain bat buoc >= 1 citation (mac dinh on)."""
+    plain = "Chiet khau toi da 12% theo chinh sach."
+    strict = CitationVerifier().verify(plain, valid_chunk_ids={"abc-123"}, valid_odoo_records=set())
+    assert not strict.ok and "missing_citation" in strict.invalid
+    lenient = CitationVerifier(require_citations=False).verify(
+        plain, valid_chunk_ids={"abc-123"}, valid_odoo_records=set()
+    )
+    assert lenient.ok
+
+
 def test_rrf_fusion_k60() -> None:
     a = [_chunk("c1"), _chunk("c2"), _chunk("c3")]
     b = [_chunk("c2"), _chunk("c4")]
