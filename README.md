@@ -300,9 +300,10 @@ APP_ENV=sandbox DATABASE_URL=postgresql://odoo_gov:sandbox_only_change_me@127.0.
     uv run odoo-gov demo rehearse      # in PASS/FAIL từng phân đoạn
 ```
 
-Phân đoạn Admin Console gọi `/admin/api/*` (login, kill switch qua UI,
-scoped keys, audit view/export, test-zdr, sandbox reset <60s) — cần
-`ADMIN_API_KEY`; thiếu key thì chỉ phân đoạn này FAIL.
+Phân đoạn Admin Console gọi `/admin/api/*` bằng `Authorization: Bearer
+<ADMIN_API_KEY>` + `X-Governed-Actor` (kill switch, scoped keys, audit
+view/export, test-zdr, sandbox reset <60s) — cần `ADMIN_API_KEY`; thiếu key
+thì chỉ phân đoạn này FAIL.
 
 Bản in-memory chạy được trên CI (không cần Odoo thật):
 
@@ -335,45 +336,55 @@ first/last, sha256 + bytes từng file, schema_version, exported_at, tool
 version. Mỗi export tự ghi 1 dòng vào `audit_logs`; export không sửa/xóa dòng
 nào (TODO: xóa dữ liệu hot > 365 ngày sau khi verify).
 
-### Admin Console (web UI)
+### Admin Console (app Odoo `governed_admin`)
 
-Chạy server HTTP rồi mở `http://<MCP_HOST>:<MCP_PORT>/admin/`:
+Admin Console là app Odoo 19 (addon `addons/governed_admin`, OWL client
+action). Trình duyệt chỉ nói chuyện với controller JSON-RPC nội bộ của Odoo
+(`/governed_admin/*`, `auth='user'` + group **Governed Admin**); backend
+addon gọi server-to-server tới `/admin/api/*` của service này. **Không còn
+giao diện web `/admin/` trong odoo_governed.**
+
+Phía `odoo_governed` giữ nguyên các endpoint `/admin/api/*` với xác thực
+server-to-server:
 
 ```bash
-# .env can toi thieu:
-#   ADMIN_API_KEY=<key manh, dung de dang nhap /admin/login>
+# .env phia odoo_governed:
+#   ADMIN_API_KEY=<key manh, dat lai y het phia Odoo; rong -> /admin/api/* tra 503>
 #   ADMIN_MASTER_KEY=<chuoi bi mat - bat buoc neu muon luu OpenRouter key ma hoa>
 odoo-gov serve    # MCP_TRANSPORT=streamable-http (mac dinh port trong .env)
 ```
 
-- Đăng nhập bằng `ADMIN_API_KEY` → session cookie ký (`HttpOnly`,
-  `SameSite=Strict`, `Secure` khi https, TTL `ADMIN_SESSION_TTL_S`,
-  mặc định 8h). Key **không bao giờ** đi qua URL query; login rate-limit
-  5 lần/phút/IP.
-- Mọi request đổi trạng thái bắt buộc header `x-ogov-csrf` (server cấp khi
-  login). CORS mặc định chặn origin ngoài; security header (CSP, DENY
-  frame, nosniff, no-referrer) trên mọi response `/admin/*`.
-- 4 màn hình: Overview + Kill Switch (3 mức, `reason` bắt buộc), Audit Log
-  Viewer (+ export archive), Scoped MCP API Keys (plaintext hiện đúng 1
-  lần, DB chỉ lưu SHA-256), AI Extractor & Egress (`DATA_EGRESS_POLICY`,
-  `EXTRACTOR_MODEL`, OpenRouter key write-only — mã hóa AES-256-GCM bằng
-  `ADMIN_MASTER_KEY`, GET chỉ trả dạng `sk-or-...xxxx`; thiếu
-  `ADMIN_MASTER_KEY` thì từ chối lưu, fail-closed).
+- Mọi request bắt buộc `Authorization: Bearer <ADMIN_API_KEY>` (so sánh
+  `hmac.compare_digest`) + `X-Governed-Actor: <login Odoo>` (bắt buộc,
+  validate độ dài + ký tự). Key **không bao giờ** đi qua URL query; lần
+  xác thực sai rate-limit 5 lần/phút/IP; `ADMIN_API_KEY` rỗng → 503
+  fail-closed. Không mở CORS; security header (CSP, DENY frame, nosniff,
+  no-referrer) trên mọi response `/admin/*`.
+- Mọi thao tác ghi `audit_logs` với `tool_tier='admin_control'`,
+  `caller_id = admin-console:<login Odoo>` — actor không mất khi UI chuyển
+  sang Odoo.
+- Cấu hình phía Odoo: `ir.config_parameter` `governed_admin.base_url` /
+  `governed_admin.api_key` (fallback env `GOVERNED_ADMIN_BASE_URL` /
+  `GOVERNED_ADMIN_API_KEY`, mặc định base URL `http://mcp:8000`). Chi tiết
+  cài addon: `addons/governed_admin/README.md`.
+- Màn hình (trong Odoo): Overview + Kill Switch (3 mức, `reason` bắt buộc),
+  Audit Log Viewer (+ export archive), Scoped MCP API Keys (plaintext hiện
+  đúng 1 lần, DB chỉ lưu SHA-256), AI Extractor & Egress
+  (`DATA_EGRESS_POLICY`, `EXTRACTOR_MODEL`, OpenRouter key write-only —
+  mã hóa AES-256-GCM bằng `ADMIN_MASTER_KEY`, GET chỉ trả dạng
+  `sk-or-...xxxx`; thiếu `ADMIN_MASTER_KEY` thì từ chối lưu, fail-closed).
 - Thứ tự ưu tiên cấu hình egress: **Admin Console (bảng
   `admin_egress_config`, migration 0003) > biến môi trường**.
   `POST /admin/api/egress-config/test-zdr` kiểm tra ZDR qua EgressFilter
   (`local_only` từ chối, không gửi dữ liệu ERP).
 - `POST /admin/api/sandbox/reset` trả 403 khi `APP_ENV != sandbox` hoặc
-  `PROD_LOCK` bật. Mọi thao tác ghi `audit_logs` với
-  `tool_tier='admin_control'`, actor `admin-console`, args đã redact.
+  `PROD_LOCK` bật.
+- `ADMIN_API_KEY` không bao giờ xuất hiện trong response/log/traceback
+  phía odoo_governed; muốn vô hiệu mọi client đang dùng thì xoay key.
 
-Giới hạn đã biết:
-
-- Logout chỉ xóa cookie phía client — session token là stateless và còn
-  hiệu lực tới khi hết hạn (`ADMIN_SESSION_TTL_S`). Để vô hiệu toàn bộ
-  phiên ngay lập tức, xoay `ADMIN_API_KEY` (mọi token cũ hết chữ ký hợp lệ).
-- Admin Console luôn bật khi server chạy `MCP_TRANSPORT=streamable-http`
-  (và yêu cầu `ADMIN_API_KEY` đã cấu hình để đăng nhập).
+**Phương án dự phòng khi Odoo sập** — CLI `odoo-gov` giữ đủ thao tác quản
+trị (không cần addon): `odoo-gov killswitch set|clear`, `odoo-gov keys
+create|revoke`, `odoo-gov audit export|verify`, `odoo-gov demo reset`.
 
 ### Profile `odoo_nh` + tool `pf_*` (sổ thu chi cá nhân)
 
@@ -404,9 +415,9 @@ Allowlist method cứng; `write`/`unlink`/`create` trực tiếp trên mọi `pf
 cùng `quick_delete_transaction`, `quick_save_wallet`, `get_quick_state` bị
 cấm tuyệt đối — không có tool xóa/sửa giao dịch hay ví.
 
-Admin gắn/thu hồi credential cho từng scoped key tại Admin Console (mục
-**User Odoo Credentials** trong màn hình Scoped MCP API Keys) hoặc qua
-`PUT/GET /admin/api/credentials` + `POST /admin/api/credentials/{id}/revoke`.
+Admin gắn/thu hồi credential cho từng scoped key trong app Odoo **Governed
+Admin** (mục **User Odoo Credentials** ở màn hình Scoped MCP API Keys) hoặc
+qua `PUT/GET /admin/api/credentials` + `POST /admin/api/credentials/{id}/revoke`.
 Attach **verify uid với Odoo ngay** (`context_get`) trước khi lưu — lệch
 hoặc lỗi thì từ chối gắn. Revoke/rotate gọi `resolver.invalidate` ngay lập
 tức: lời gọi tiếp theo bị từ chối, không chờ hết TTL cache. Key là

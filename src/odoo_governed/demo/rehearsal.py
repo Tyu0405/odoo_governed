@@ -6,7 +6,7 @@
 3. rag_rbac   - role sales hoi duoc (citations) nhung khong thay du lieu finance
 4. injection  - chung tu chua lenh an -> INJECTION_SUSPECTED, van chi la draft
 5. killswitch - GLOBAL_READ_ONLY chan tier1, tier0 van doc; moi loi goi co audit
-6. admin      - Admin Console: login+CSRF, overview env, kill switch qua UI,
+6. admin      - Admin API: Bearer + actor bat buoc, overview env, kill switch,
                 scoped key tao/thu hoi, audit view+export, test-zdr, reset <60s
 
 Cung mot ham `run_rehearsal` chay duoc o 2 che do:
@@ -37,8 +37,6 @@ DOC_DIR = REPO_ROOT / "sandbox" / "seed_data" / "documents"
 CallFn = Callable[[str, str, dict], dict]
 SetFlagFn = Callable[[str, bool], None]
 AuditCountFn = Callable[[], int]
-
-_MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
 @dataclass
@@ -73,28 +71,31 @@ class AdminResp:
         return obj if isinstance(obj, dict) else {}
 
 
-class AdminSession:
-    """Client /admin/* cho dien tap: giu session cookie trong cookie jar cua
-    `http` (httpx.Client hoac Starlette TestClient) va tu gan CSRF token
-    (lay tu login response) vao moi request doi trang thai."""
+class AdminClient:
+    """Client /admin/api/* cho dien tap: gan `Authorization: Bearer` +
+    `X-Governed-Actor` server-to-server len moi request (`http` la
+    httpx.Client hoac Starlette TestClient)."""
 
-    def __init__(self, http: Any, admin_key: str) -> None:
+    def __init__(self, http: Any, admin_key: str, *, actor: str = "demo-rehearse") -> None:
         self._http = http
         self._key = admin_key
-        self.csrf = ""
-
-    def login(self) -> AdminResp:
-        return self.request("POST", "/admin/api/login", {"api_key": self._key})
+        self._actor = actor
 
     def request(
-        self, method: str, path: str, body: dict[str, Any] | None = None, *, csrf: bool = True
+        self,
+        method: str,
+        path: str,
+        body: dict[str, Any] | None = None,
+        *,
+        auth: bool = True,
+        actor: bool = True,
     ) -> AdminResp:
         headers: dict[str, str] = {}
-        if csrf and self.csrf and method.upper() in _MUTATING_METHODS:
-            headers["x-ogov-csrf"] = self.csrf
+        if auth:
+            headers["Authorization"] = f"Bearer {self._key}"
+        if actor:
+            headers["X-Governed-Actor"] = self._actor
         r = self._http.request(method, path, json=body, headers=headers)
-        if path == "/admin/api/login" and r.status_code == 200:
-            self.csrf = str(r.json().get("csrf") or "")
         return AdminResp(r.status_code, dict(r.headers), r.content)
 
 
@@ -112,7 +113,7 @@ def run_rehearsal(
     env: str = "sandbox",
     set_flag: SetFlagFn | None = None,
     audit_count: AuditCountFn | None = None,
-    admin: AdminSession | None = None,
+    admin: AdminClient | None = None,
     flag_settle_s: float = 0.0,
     reset_max_s: float = 60.0,
     doc_dir: Path = DOC_DIR,
@@ -285,34 +286,35 @@ def run_rehearsal(
         seg.check(audit_count() > before, "audit_logs ghi nhan loi goi")
     results.append(seg)
 
-    # ---------- 6. Admin Console ----------
-    seg = SegmentResult("admin", True, "Admin Console (/admin/*)")
+    # ---------- 6. Admin Console (API server-to-server) ----------
+    seg = SegmentResult("admin", True, "Admin Console (/admin/api/*)")
     if admin is None:
         seg.ok = False
         seg.detail = "thieu admin client (can ADMIN_API_KEY tren live)"
         results.append(seg)
         return results
 
-    resp = admin.login()
-    if not seg.check(resp.status == 200 and bool(resp.json().get("csrf")), "login + CSRF token"):
-        results.append(seg)
-        return results
+    resp = admin.request("GET", "/admin/api/overview", auth=False)
+    seg.check(resp.status == 401, "thieu Bearer -> 401")
+
+    resp = admin.request("GET", "/admin/api/overview", actor=False)
+    seg.check(resp.status == 400, "thieu X-Governed-Actor -> 400")
 
     resp = admin.request("GET", "/admin/api/overview")
-    seg.check(
+    if not seg.check(
         resp.status == 200 and resp.json().get("data", {}).get("env") == env,
         f"overview bao env={env}",
-    )
+    ):
+        results.append(seg)
+        return results
 
     ks_body = {
         "flag_key": "GLOBAL_READ_ONLY",
         "is_enabled": True,
         "reason": "demo rehearsal incident",
     }
-    resp = admin.request("POST", "/admin/api/killswitch", ks_body, csrf=False)
-    seg.check(resp.status == 403, "mutating thieu CSRF -> 403")
     resp = admin.request("POST", "/admin/api/killswitch", ks_body)
-    seg.check(resp.status == 200, "bat GLOBAL_READ_ONLY qua UI (co reason)")
+    seg.check(resp.status == 200, "bat GLOBAL_READ_ONLY qua API (co reason)")
     if flag_settle_s > 0:
         time.sleep(flag_settle_s)
     r = call(
@@ -329,7 +331,7 @@ def run_rehearsal(
     )
     seg.check(
         r.get("ok") is False and r.get("error", {}).get("code") == "KILL_SWITCH_ACTIVE",
-        "draft bi chan khi READ_ONLY bat tu UI",
+        "draft bi chan khi READ_ONLY bat tu admin API",
     )
     r = call("finance", "search_products", {"query": "SKU-102", "limit": 5})
     seg.check(r.get("ok") is True, "tra cuu van chay khi READ_ONLY")

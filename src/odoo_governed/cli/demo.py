@@ -498,13 +498,13 @@ def demo_rehearse(settings: Settings) -> int:
     """`odoo-gov demo rehearse`: dien tap 6 phan doan demo tren MCP sandbox.
 
     Goi tool qua streamable-http endpoint that (mcp_probe) + /admin/api/*
-    qua AdminSession (can ADMIN_API_KEY). Can MCP server sandbox dang chay +
+    qua AdminClient Bearer (can ADMIN_API_KEY). Can MCP server sandbox dang chay +
     DATABASE_URL (de tao caller key tam + dieu khien kill switch + kiem
     audit). Caller key role finance/sales tao tam trong api_keys
     (caller_id demo-rehearse-*), hoac lay tu env
     DEMO_MCP_FINANCE_KEY / DEMO_MCP_SALES_KEY.
     """
-    from odoo_governed.demo.rehearsal import AdminSession, run_rehearsal
+    from odoo_governed.demo.rehearsal import AdminClient, run_rehearsal
 
     ok, reason = demo_seed_allowed(settings.app_env, "sandbox", settings.prod_lock)
     if not ok:
@@ -553,13 +553,14 @@ def demo_rehearse(settings: Settings) -> int:
 
         audit_count = _audit_count
 
-    # Phan doan Admin Console: cung base URL, login bang ADMIN_API_KEY.
-    # Timeout rong vi sandbox/reset chay dong bo trong request handler.
+    # Phan doan Admin Console: cung base URL, Bearer ADMIN_API_KEY +
+    # X-Governed-Actor=demo-rehearse. Timeout rong vi sandbox/reset chay
+    # dong bo trong request handler.
     admin_http: httpx.Client | None = None
-    admin: AdminSession | None = None
+    admin: AdminClient | None = None
     if settings.admin_api_key and not settings.admin_api_key.startswith("CHANGE_ME"):
         admin_http = httpx.Client(base_url=mcp_url, timeout=120.0)
-        admin = AdminSession(admin_http, settings.admin_api_key)
+        admin = AdminClient(admin_http, settings.admin_api_key, actor="demo-rehearse")
 
     try:
         results = run_rehearsal(

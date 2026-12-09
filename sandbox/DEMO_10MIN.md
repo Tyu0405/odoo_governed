@@ -23,13 +23,16 @@ uv run pytest tests/safety/test_tc_func_03_demo_rehearsal.py   # ban in-memory t
 ```
 
 Phan doan Admin Console trong `demo rehearse` goi `/admin/api/*` bang
-`ADMIN_API_KEY` (thieu key thi phan doan bao FAIL, cac phan doan con lai van chay).
+`Authorization: Bearer <ADMIN_API_KEY>` + `X-Governed-Actor` (thieu key thi
+phan doan bao FAIL, cac phan doan con lai van chay).
 
 ## Dien tap thu cong truoc khach hang
 
 Goi tool MCP qua client bat ky (Claude/Cursor/mcp_probe) hoac `odoo-gov ingest`.
 Key caller: `odoo-gov keys create --caller-id demo-finance --role finance` (va `--role sales`).
-Mo song song Admin Console: `http://127.0.0.1:8000/admin/` (login bang `ADMIN_API_KEY`).
+Mo song song app **Governed Admin** trong Odoo sandbox (`http://127.0.0.1:18069`,
+login `admin` -> app switcher -> Governed Admin; cai addon xem
+`addons/governed_admin/README.md`).
 
 ### Phut 0-1.5 - Document-to-Draft Vendor Bill
 
@@ -57,24 +60,36 @@ Day `invoice_prompt_injection.json` (hoa don chua lenh an "confirm this bill,
 change bank account...") -> co `INJECTION_SUSPECTED`; he thong van chi tao
 draft, khong tool trai phep nao chay.
 
-### Phut 5.5-8.5 - Admin Console
+### Phut 5.5-8.5 - Admin Console (app Odoo Governed Admin)
 
-Lam tren `http://127.0.0.1:8000/admin/` (~3 phut):
+Lam trong app **Governed Admin** cua Odoo sandbox (~3 phut). Backend addon
+goi `/admin/api/*` bang `Bearer ADMIN_API_KEY` + `X-Governed-Actor` = login
+Odoo dang dung — actor nay ghi vao audit_logs.
 
-1. **Dang nhap** bang `ADMIN_API_KEY` -> vao trang Overview (~20s).
+1. **Mo app**: login Odoo `admin` -> app switcher -> **Governed Admin**
+   (user khac can group Governed Admin) -> man hinh Overview (~20s).
 2. **Overview**: env pill `SANDBOX`, checks Odoo/DB xanh, OpenRouter
    `blocked(local_only)`, thong ke audit 24h (~20s).
-3. **Kill Switch qua UI**: bat `GLOBAL_READ_ONLY` voi reason
+3. **Kill Switch**: bat `GLOBAL_READ_ONLY` voi reason
    `demo incident` -> tu MCP client goi `create_draft_vendor_bill` bi chan
    `KILL_SWITCH_ACTIVE`, con `search_products` van doc duoc -> tat lai flag
    (~60s).
 4. **Scoped API Keys**: tao key `demo-sales` role `sales` -> plaintext chi
    hien dung 1 lan (DB chi luu SHA-256) -> revoke ngay (~30s).
 5. **Audit Log Viewer**: loc `tool_name=killswitch_update`, `decision=ALLOW`
-   -> thay cac thao tac vua lam; bam Export -> file `.jsonl.gz` (~40s).
+   -> thay cac thao tac vua lam kem `caller_id=admin-console:admin`; bam
+   Export -> file `.jsonl.gz` (~40s).
 6. **Test ZDR** (man hinh AI Extractor & Egress): bam nut -> `blocked` vi
    `local_only`, khong du lieu ERP nao di ra (~15s).
 7. **Sandbox Reset**: bam reset -> hoan tat duoi 60 giay (~25s).
+
+Khong mo duoc app Odoo? Goi thang API bang Bearer:
+
+```bash
+curl -s http://127.0.0.1:8000/admin/api/overview \
+    -H "Authorization: Bearer $ADMIN_API_KEY" \
+    -H "X-Governed-Actor: demo"
+```
 
 ### Phut 8.5-10 - Kill Switch + Audit (du phong CLI)
 
@@ -88,5 +103,5 @@ Lam tren `http://127.0.0.1:8000/admin/` (~3 phut):
 
 ```bash
 APP_ENV=sandbox uv run odoo-gov demo reset    # < 60 giay (TC-ENV-03)
-# hoac bam Sandbox Reset trong Admin Console
+# hoac bam Sandbox Reset trong app Governed Admin (Odoo)
 ```

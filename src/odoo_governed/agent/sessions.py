@@ -1,7 +1,7 @@
 """Phien chat: scoped key -> cookie opaque + CSRF.
 
-Tai su dung pattern Admin Console (token HMAC-signed tu admin.sessions) nhung
-tach rieng: cookie `ogov_chat`, path /chat, user thuong KHONG co quyen /admin.
+Tach rieng khoi xac thuc admin: cookie `ogov_chat`, path /chat, user thuong
+KHONG goi duoc /admin/api/* (chi Bearer ADMIN_API_KEY server-to-server).
 
 Scoped key plaintext KHONG luu dang ro: ma hoa AES-256-GCM bang
 ADMIN_MASTER_KEY trong chat_sessions; moi request chat giai ma lai de lam
