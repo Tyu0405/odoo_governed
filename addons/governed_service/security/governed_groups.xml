@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <!-- Nhom quyen duy nhat cho tai khoan dich vu svc_odoo_governed.
+         Khong imply bat ky nhom chuc nang nao (Billing/Sales/Settings) de giu
+         least-privilege; phan quyen chi dinh o ir.model.access.csv + ir.rule.
+         Odoo 19: res.groups khong con category_id (dung privilege_id),
+         nhom khong can category de hoat dong. -->
+    <record id="group_governed_service" model="res.groups">
+        <field name="name">Governed Service User (AI Draft-Only)</field>
+    </record>
+</odoo>

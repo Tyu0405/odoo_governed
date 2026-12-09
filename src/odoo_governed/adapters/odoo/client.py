@@ -1,12 +1,12 @@
 """OdooAdapter: cac thao tac nghiep vu read-only + draft-only tren Odoo.
 
-Phase 0: khung + interface day du, phan goi Odoo that la stub/TODO ro rang.
-Moi ham di qua allowlist cung truoc khi cham transport - KHONG co
-ham generic execute_kw nao ton tai.
+Phase 1: goi Odoo 19 that qua Json2Transport. Moi ham di qua allowlist cung
+truoc khi cham transport - KHONG co ham generic execute_kw nao ton tai.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from odoo_governed.adapters.odoo.allowlist import assert_read_allowed, assert_write_allowed
@@ -54,12 +54,17 @@ CRM_LEAD_FIELDS = [
     "description",
 ]
 
+AI_DRAFT_TAG_NAME = "ai-draft"
+
+
+def _norm_vat(vat: str) -> str:
+    return re.sub(r"[^0-9A-Za-z]", "", vat).upper()
+
 
 class FakeOdooTransport:
     """Transport gia lap cho test/sandbox: tra du lieu fixture, khong goi mang.
 
-    Phase 0 chua noi Odoo that - dung class nay de unit test adapter
-    va chay demo sandbox khong can ERP.
+    Fixture key: `"{model}.{method}"` roi fallback `"{model}"`.
     """
 
     def __init__(self, fixtures: dict[str, Any] | None = None, *, db: str = "odoo_sandbox") -> None:
@@ -67,6 +72,7 @@ class FakeOdooTransport:
         self._db = db
         self.calls: list[tuple[str, str]] = []
         self.created: list[tuple[str, dict[str, Any]]] = []
+        self.posted_notes: list[tuple[str, int, str]] = []
 
     def db_name(self) -> str:
         return self._db
@@ -76,15 +82,20 @@ class FakeOdooTransport:
         model: str,
         method: str,
         *,
-        args: list[Any] | None = None,
+        ids: list[int] | None = None,
         kwargs: dict[str, Any] | None = None,
+        context: dict[str, Any] | None = None,
     ) -> Any:
         self.calls.append((model, method))
         key = f"{model}.{method}"
         if method == "create":
-            vals = (args or [{}])[0] if args else (kwargs or {}).get("vals_list", [{}])[0]
+            vals_list = (kwargs or {}).get("vals_list") or [{}]
+            vals = vals_list[0] if isinstance(vals_list, list) else dict(vals_list)
             self.created.append((model, dict(vals)))
             return [len(self.created)]
+        if method == "message_post":
+            self.posted_notes.append((model, (ids or [0])[0], str((kwargs or {}).get("body", ""))))
+            return [len(self.posted_notes)]
         return self._fixtures.get(key, self._fixtures.get(model, []))
 
 
@@ -93,6 +104,7 @@ class OdooAdapter:
 
     def __init__(self, transport: OdooTransport) -> None:
         self._t = transport
+        self._ai_tag_id: int | None = None
 
     # ---------- env handshake ----------
 
@@ -127,13 +139,49 @@ class OdooAdapter:
         )
         return list(result or [])
 
-    def search_partners(self, query: str, *, limit: int = 20) -> list[dict[str, Any]]:
-        domain = [["name", "ilike", query]]
+    def _read(self, model: str, ids: list[int], fields: list[str]) -> list[dict[str, Any]]:
+        assert_read_allowed(model, "read")
+        result = self._t.call(model, "read", ids=ids, kwargs={"fields": fields})
+        return list(result or [])
+
+    def search_partners(
+        self,
+        query: str = "",
+        *,
+        partner_type: str = "any",
+        vat: str | None = None,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        domain: list[Any] = []
+        if query:
+            domain.append(["name", "ilike", query])
+        if partner_type == "customer":
+            domain.append(["customer_rank", ">", 0])
+        elif partner_type == "supplier":
+            domain.append(["supplier_rank", ">", 0])
+        if vat:
+            domain.append(["vat", "ilike", vat])
         return self._search_read("res.partner", domain, PARTNER_FIELDS, limit=limit)
 
-    def search_products(self, query: str, *, limit: int = 20) -> list[dict[str, Any]]:
-        domain: list[Any] = ["|", ["name", "ilike", query], ["default_code", "ilike", query]]
-        return self._search_read("product.product", domain, PRODUCT_FIELDS, limit=limit)
+    def search_products(
+        self,
+        query: str = "",
+        *,
+        sku: str | None = None,
+        include_stock: bool = True,
+        limit: int = 20,
+    ) -> list[dict[str, Any]]:
+        domain: list[Any] = []
+        if sku:
+            domain.append(["default_code", "ilike", sku])
+        if query:
+            domain = ["|", ["name", "ilike", query], ["default_code", "ilike", query], *domain]
+        fields = list(PRODUCT_FIELDS)
+        rows = self._search_read("product.product", domain, fields, limit=limit)
+        if not include_stock:
+            for row in rows:
+                row.pop("qty_available", None)
+        return rows
 
     def get_sale_orders(self, domain: list[Any], *, limit: int = 20) -> list[dict[str, Any]]:
         return self._search_read("sale.order", domain, SALE_ORDER_FIELDS, limit=limit)
@@ -144,6 +192,22 @@ class OdooAdapter:
 
     def get_crm_leads(self, domain: list[Any], *, limit: int = 20) -> list[dict[str, Any]]:
         return self._search_read("crm.lead", domain, CRM_LEAD_FIELDS, limit=limit)
+
+    def get_crm_tag_id(self, name: str) -> int | None:
+        rows = self._search_read("crm.tag", [["name", "=", name]], ["id", "name"], limit=1)
+        return int(rows[0]["id"]) if rows else None
+
+    def ai_draft_tag_id(self) -> int:
+        """Id cua crm.tag 'ai-draft' (addon governed_service tao san)."""
+        if self._ai_tag_id is None:
+            tag_id = self.get_crm_tag_id(AI_DRAFT_TAG_NAME)
+            if tag_id is None:
+                raise GovernedError(
+                    ErrorCode.ODOO_UNAVAILABLE,
+                    "crm.tag 'ai-draft' chua ton tai - cai addon governed_service / chay demo seed",
+                )
+            self._ai_tag_id = tag_id
+        return self._ai_tag_id
 
     def find_duplicate_bill(
         self, partner_id: int, invoice_ref: str, invoice_date: str, amount_total: float
@@ -160,12 +224,107 @@ class OdooAdapter:
         ]
         return self._search_read("account.move", domain, VENDOR_BILL_FIELDS, limit=5)
 
+    # ---------- Doi chieu doi tac / san pham (FR-DOC-05a, FR-DOC-07) ----------
+
+    def find_vendor_partner(
+        self, *, vat: str | None = None, email: str | None = None, name: str | None = None
+    ) -> dict[str, Any]:
+        """Doi chieu NCC theo thu tu: vat (chuan hoa) -> email -> ten fuzzy.
+
+        Tra {"partner": row | None, "matched_by": str | None, "candidates": rows}.
+        Chi chap nhan khi dung 1 ung vien; nhieu hon -> partner=None + candidates.
+        """
+        if vat and _norm_vat(vat):
+            rows = self._search_read(
+                "res.partner",
+                [["vat", "=ilike", _norm_vat(vat)]],
+                PARTNER_FIELDS,
+                limit=5,
+            )
+            if rows:
+                return self._pick(rows, "vat")
+        if email:
+            rows = self._search_read(
+                "res.partner", [["email", "=ilike", email.strip()]], PARTNER_FIELDS, limit=5
+            )
+            if rows:
+                return self._pick(rows, "email")
+        if name:
+            rows = self.search_partners(name, limit=5)
+            if rows:
+                return self._pick(rows, "name")
+        return {"partner": None, "matched_by": None, "candidates": []}
+
+    def find_contact_partner(
+        self, *, email: str | None = None, phone: str | None = None, name: str | None = None
+    ) -> dict[str, Any]:
+        """Doi chieu khach hang cho RFQ theo thu tu: email -> phone -> ten."""
+        if email:
+            rows = self._search_read(
+                "res.partner", [["email", "=ilike", email.strip()]], PARTNER_FIELDS, limit=5
+            )
+            if rows:
+                return self._pick(rows, "email")
+        if phone:
+            rows = self._search_read(
+                "res.partner", [["phone", "=ilike", phone.strip()]], PARTNER_FIELDS, limit=5
+            )
+            if rows:
+                return self._pick(rows, "phone")
+        if name:
+            rows = self.search_partners(name, limit=5)
+            if rows:
+                return self._pick(rows, "name")
+        return {"partner": None, "matched_by": None, "candidates": []}
+
+    def match_product(self, sku_or_name: str) -> dict[str, Any]:
+        """Khop san pham: default_code (SKU) truoc, roi ten. Y/c duy nhat."""
+        key = sku_or_name.strip()
+        if not key:
+            return {"product": None, "matched_by": None, "candidates": []}
+        rows = self._search_read(
+            "product.product", [["default_code", "=ilike", key]], PRODUCT_FIELDS, limit=5
+        )
+        if rows:
+            return self._pick(rows, "default_code", row_key="product")
+        rows = self._search_read("product.product", [["name", "ilike", key]], PRODUCT_FIELDS, limit=5)
+        return (
+            self._pick(rows, "name", row_key="product")
+            if rows
+            else {
+                "product": None,
+                "matched_by": None,
+                "candidates": [],
+            }
+        )
+
+    def verify_product_ids(self, product_ids: list[int]) -> set[int]:
+        """Tra ve tap product_id thuc su ton tai tren Odoo."""
+        if not product_ids:
+            return set()
+        rows = self._search_read(
+            "product.product", [["id", "in", product_ids]], ["id"], limit=len(product_ids)
+        )
+        return {int(r["id"]) for r in rows}
+
+    @staticmethod
+    def _pick(rows: list[dict[str, Any]], matched_by: str, *, row_key: str = "partner") -> dict[str, Any]:
+        return {
+            row_key: rows[0] if len(rows) == 1 else None,
+            "matched_by": matched_by if len(rows) == 1 else None,
+            "candidates": rows,
+        }
+
     # ---------- Tier 1 draft-only write ----------
 
     def _create(self, model: str, values: dict[str, Any]) -> int:
         assert_write_allowed(model, "create", values)
-        ids = self._t.call(model, "create", args=[values])
+        ids = self._t.call(model, "create", kwargs={"vals_list": [values]})
         return int(ids[0] if isinstance(ids, list) else ids)
+
+    def _currency_id(self, code: str) -> int | None:
+        rows = self._search_read("res.currency", [["name", "=", code.strip().upper()]], ["id"], limit=1)
+        return int(rows[0]["id"]) if rows else None
 
     def create_draft_vendor_bill(self, values: dict[str, Any]) -> int:
         """Tao account.move in_invoice draft (state/move_type set cung)."""
@@ -173,10 +332,24 @@ class OdooAdapter:
         payload.pop("state", None)
         payload.pop("move_type", None)
         payload["move_type"] = "in_invoice"
+        # extractor tra ve ma tien ("VND") - resolve sang res.currency id;
+        # khong khop thi bo field (Odoo dung tien mac dinh cua company)
+        if isinstance(payload.get("currency_id"), str):
+            cid = self._currency_id(payload["currency_id"])
+            if cid is None:
+                payload.pop("currency_id", None)
+            else:
+                payload["currency_id"] = cid
         return self._create("account.move", payload)
 
     def create_draft_crm_lead(self, values: dict[str, Any]) -> int:
-        return self._create("crm.lead", values)
+        """Tao crm.lead luon gan tag `ai-draft` (FR-DOC-08, SRS 7.1)."""
+        payload = dict(values)
+        existing = list(payload.get("tag_ids") or [])
+        # command (4, id): link tag khong ghi de
+        existing.append([4, self.ai_draft_tag_id()])
+        payload["tag_ids"] = existing
+        return self._create("crm.lead", payload)
 
     def create_draft_quotation(self, values: dict[str, Any]) -> int:
         payload = dict(values)
@@ -187,21 +360,36 @@ class OdooAdapter:
         return self._create("ir.attachment", values)
 
     def post_internal_note(self, model: str, record_id: int, body: str) -> int:
-        """Ghi internal note mail.mt_note, partner_ids=[] - KHONG gui email."""
-        values = {
-            "model": model,
-            "res_id": record_id,
-            "body": body,
-            "message_type": "comment",
-            "subtype_xmlid": "mail.mt_note",
-            "partner_ids": [],
-        }
-        return self._create("mail.message", values)
+        """Ghi internal note mail.mt_note, partner_ids=[] - KHONG gui email.
+
+        Goi `message_post` tren record (subtype_xmlid='mail.mt_note').
+        """
+        assert_write_allowed("mail.message", "create")
+        result = self._t.call(
+            model,
+            "message_post",
+            ids=[record_id],
+            kwargs={
+                "body": body,
+                "message_type": "comment",
+                "subtype_xmlid": "mail.mt_note",
+                "partner_ids": [],
+            },
+        )
+        if isinstance(result, list):
+            return int(result[0]) if result else 0
+        return int(result)
 
     def read_state(self, model: str, record_id: int) -> str:
         """Doc lai state cua ban ghi (post-write verification, FR-DOC-06)."""
-        assert_read_allowed(model)
-        rows = self._t.call(model, "read", kwargs={"ids": [record_id], "fields": ["state"]})
+        rows = self._read(model, [record_id], ["state"])
         if not rows:
             raise GovernedError(ErrorCode.ODOO_UNAVAILABLE, f"Khong doc duoc {model}#{record_id}")
         return str(rows[0].get("state", ""))
+
+    def record_has_ai_tag(self, record_id: int) -> bool:
+        """crm.lead khong co field `state`: kiem tra tag `ai-draft`."""
+        rows = self._read("crm.lead", [record_id], ["tag_ids"])
+        if not rows:
+            raise GovernedError(ErrorCode.ODOO_UNAVAILABLE, f"Khong doc duoc crm.lead#{record_id}")
+        return self.ai_draft_tag_id() in {int(t) for t in (rows[0].get("tag_ids") or [])}

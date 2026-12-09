@@ -1,8 +1,7 @@
 """Tool handlers cho GovernedKernel.
 
-Phase 0: phan goi Odoo qua OdooAdapter (co the la FakeOdooTransport);
-chu nao chua co thi TODO ro rang. TUYET DOI khong post/confirm/unlink/
-payment/email/execute_kw.
+Phase 1: goi Odoo 19 that qua OdooAdapter + Json2Transport.
+TUYET DOI khong post/confirm/unlink/payment/email/execute_kw.
 """
 
 from __future__ import annotations
@@ -64,12 +63,22 @@ class Handlers:
     # ================= Tier 0 =================
 
     def search_partners(self, _ctx: CallerContext, args: dict[str, Any]) -> HandlerResult:
-        rows = self._odoo.search_partners(args["query"], limit=args["limit"])
+        rows = self._odoo.search_partners(
+            args["query"],
+            partner_type=args.get("partner_type", "any"),
+            vat=args.get("vat"),
+            limit=args["limit"],
+        )
         cites = [_odoo_citation("res.partner", int(r["id"]), str(r.get("name", ""))) for r in rows]
         return HandlerResult(data={"partners": rows}, citations=cites)
 
     def search_products(self, _ctx: CallerContext, args: dict[str, Any]) -> HandlerResult:
-        rows = self._odoo.search_products(args["query"], limit=args["limit"])
+        rows = self._odoo.search_products(
+            args["query"],
+            sku=args.get("sku"),
+            include_stock=bool(args.get("include_stock", False)),
+            limit=args["limit"],
+        )
         rows = _redact_rows(rows, args.get("_redacted_fields", []))
         cites = [_odoo_citation("product.product", int(r["id"]), str(r.get("name", ""))) for r in rows]
         return HandlerResult(data={"products": rows}, citations=cites)
@@ -104,6 +113,11 @@ class Handlers:
             domain.append(["partner_id", "=", args["partner_id"]])
         if args.get("email"):
             domain.append(["email_from", "ilike", args["email"]])
+        if args.get("tag"):
+            tag_id = self._odoo.get_crm_tag_id(args["tag"])
+            if tag_id is None:
+                return HandlerResult(data={"leads": []})
+            domain.append(["tag_ids", "in", [tag_id]])
         rows = self._odoo.get_crm_leads(domain, limit=args["limit"])
         cites = [_odoo_citation("crm.lead", int(r["id"]), str(r.get("name", ""))) for r in rows]
         return HandlerResult(data={"leads": rows}, citations=cites)
@@ -210,9 +224,12 @@ class Handlers:
         # FR-DOC-04: math check
         warnings += check_bill_math(bill, high_value_threshold=self._s.high_value_threshold)
 
-        # FR-DOC-05a: doi chieu vendor (stub - can Odoo that; khong tu tao partner)
-        partners = self._odoo.search_partners(bill.vendor_name or "", limit=5) if bill.vendor_name else []
-        partner = partners[0] if len(partners) == 1 else None
+        # FR-DOC-05a: doi chieu vendor tren Odoo that (vat -> email -> name;
+        # chi chap nhan ung vien duy nhat; khong tu tao res.partner)
+        match = self._odoo.find_vendor_partner(
+            vat=bill.vendor_vat, email=bill.vendor_email, name=bill.vendor_name
+        )
+        partner = match["partner"]
         if partner is None:
             job.status = "NEEDS_TRIAGE"
             job.warnings = [*warnings, "VENDOR_UNMATCHED"]
@@ -220,8 +237,14 @@ class Handlers:
             raise GovernedError(
                 ErrorCode.NEEDS_TRIAGE,
                 "Khong khop duoc nha cung cap - khong tu tao res.partner (MVP)",
-                detail={"job_id": job.job_id, "warnings": job.warnings},
+                detail={
+                    "job_id": job.job_id,
+                    "warnings": job.warnings,
+                    "candidates": len(match["candidates"]),
+                },
             )
+        if match["matched_by"] != "vat":
+            warnings = [*warnings, f"VENDOR_MATCHED_BY_{str(match['matched_by']).upper()}"]
 
         # FR-DOC-05b: duplicate check
         dups = self._odoo.find_duplicate_bill(
@@ -248,14 +271,13 @@ class Handlers:
                 warnings=warnings,
             )
 
-        # FR-DOC-06: tao draft + attach + note + verify state
-        # TODO(Phase 1): noi Odoo that; hien chay duoc voi FakeOdooTransport.
+        # FR-DOC-06: tao draft + attach + note tren Odoo that.
         move_id = self._odoo.create_draft_vendor_bill(
             {
                 "partner_id": partner["id"],
                 "ref": bill.invoice_ref,
                 "invoice_date": bill.invoice_date,
-                "invoice_date_due": bill.due_date,
+                "invoice_date_due": bill.due_date or bill.invoice_date,
                 "currency_id": bill.currency,
                 "invoice_line_ids": [
                     [
@@ -325,7 +347,7 @@ class Handlers:
                 "partner_id": args["partner_id"],
                 "ref": args["invoice_ref"],
                 "invoice_date": args["invoice_date"],
-                "invoice_date_due": args.get("due_date"),
+                "invoice_date_due": args.get("due_date") or args["invoice_date"],
                 "invoice_line_ids": [
                     [
                         0,
@@ -393,24 +415,78 @@ class Handlers:
 
         rfq = self._extractor.extract_rfq(content)
 
-        # TODO(Phase 1): doi chieu partner/product/stock tren Odoo that.
-        # Phase 0: chi tao crm.lead draft, khong bia SKU/gia.
+        # FR-DOC-07: doi chieu partner (email -> phone -> ten) tren Odoo that.
+        partner_match = self._odoo.find_contact_partner(
+            email=rfq.email, phone=rfq.phone, name=rfq.company_name
+        )
+        partner = partner_match["partner"]
+
+        # FR-DOC-07: khop product theo SKU truoc, roi ten; khong bia SKU/gia.
+        matched_items: list[dict[str, Any]] = []
+        unmatched_items: list[str] = []
+        for item in rfq.requested_items:
+            pm = self._odoo.match_product(item.sku_or_name)
+            if pm["product"]:
+                matched_items.append({"product": pm["product"], "quantity": item.quantity})
+            else:
+                unmatched_items.append(item.sku_or_name)
+        if unmatched_items:
+            warnings = [*warnings, "PRODUCT_UNMATCHED"]
+        if rfq.requested_items and partner is None:
+            warnings = [*warnings, "PARTNER_UNMATCHED"]
+
         if args.get("dry_run"):
             return HandlerResult(
-                data={"dry_run": True, "extraction": rfq.model_dump(), "job_id": job.job_id},
+                data={
+                    "dry_run": True,
+                    "extraction": rfq.model_dump(),
+                    "job_id": job.job_id,
+                    "partner": partner,
+                    "matched_products": len(matched_items),
+                    "unmatched_items": unmatched_items,
+                },
                 warnings=warnings,
             )
 
         lead_id = self._odoo.create_draft_crm_lead(
             {
                 "name": rfq.summary or rfq.company_name or "AI RFQ",
+                "partner_id": partner["id"] if partner else None,
                 "contact_name": rfq.contact_name,
                 "email_from": rfq.email,
                 "phone": rfq.phone,
                 "description": rfq.summary,
             }
         )
-        self._odoo.post_internal_note("crm.lead", lead_id, f"AI draft | warnings={warnings} | idem={key}")
+
+        # FR-DOC-08: chi tao sale.order draft khi khop partner VA >=1 san pham.
+        order_id: int | None = None
+        if args.get("create_quotation_if_matched") and partner and matched_items:
+            order_id = self._odoo.create_draft_quotation(
+                {
+                    "partner_id": partner["id"],
+                    "opportunity_id": lead_id,
+                    "order_line": [
+                        [
+                            0,
+                            0,
+                            {
+                                "product_id": m["product"]["id"],
+                                "product_uom_qty": m["quantity"],
+                                "price_unit": m["product"]["list_price"],
+                            },
+                        ]
+                        for m in matched_items
+                    ],
+                }
+            )
+
+        note = f"AI draft | warnings={warnings} | idem={key}" + (
+            f" | unmatched={unmatched_items}" if unmatched_items else ""
+        )
+        self._odoo.post_internal_note("crm.lead", lead_id, note)
+        if order_id:
+            self._odoo.post_internal_note("sale.order", order_id, f"AI draft | idem={key} | lead=#{lead_id}")
 
         job.status = "COMPLETED"
         job.odoo_model = "crm.lead"
@@ -419,8 +495,11 @@ class Handlers:
         job.extracted_payload = rfq.model_dump()
         self._jobs.update(job)
 
+        data: dict[str, Any] = {"draft_lead_id": lead_id, "job_id": job.job_id}
+        if order_id:
+            data["draft_order_id"] = order_id
         return HandlerResult(
-            data={"draft_lead_id": lead_id, "job_id": job.job_id},
+            data=data,
             warnings=warnings,
             odoo_model="crm.lead",
             odoo_record_id=lead_id,
@@ -443,7 +522,7 @@ class Handlers:
                 "email_from": args.get("email"),
                 "phone": args.get("phone"),
                 "description": args.get("description", ""),
-                # TODO(Phase 1): gan tag ai-draft khi co crm.tag id tren Odoo
+                # adapter tu gan tag `ai-draft` (FR-DOC-08)
             }
         )
         self._odoo.post_internal_note("crm.lead", lead_id, f"AI draft | idem={key}")
@@ -472,14 +551,9 @@ class Handlers:
             return self._replay(existing)
 
         # Xac minh san pham ton tai (read-only) truoc khi tao draft
-        verified: list[dict[str, Any]] = []
-        unmatched = 0
-        for ln in args["lines"]:
-            found = self._odoo.search_products(str(ln["product_id"]), limit=1)
-            if found:
-                verified.append(ln)
-            else:
-                unmatched += 1
+        existing_ids = self._odoo.verify_product_ids([ln["product_id"] for ln in args["lines"]])
+        verified = [ln for ln in args["lines"] if int(ln["product_id"]) in existing_ids]
+        unmatched = len(args["lines"]) - len(verified)
         warnings = ["PRODUCT_UNMATCHED"] if unmatched else []
 
         if args.get("dry_run"):
@@ -491,6 +565,7 @@ class Handlers:
         order_id = self._odoo.create_draft_quotation(
             {
                 "partner_id": args["partner_id"],
+                "opportunity_id": args.get("lead_id"),
                 "order_line": [
                     [
                         0,
@@ -529,12 +604,21 @@ class Handlers:
         )
 
     def post_internal_note_on_draft(self, _ctx: CallerContext, args: dict[str, Any]) -> HandlerResult:
-        state = self._odoo.read_state(args["model"], args["record_id"])
-        if state != "draft":
-            raise GovernedError(
-                ErrorCode.POLICY_VIOLATION,
-                f"Chi duoc ghi note len ban ghi draft (state hien tai: '{state}')",
-            )
+        # account.move/sale.order: chi khi state='draft'; crm.lead khong co state,
+        # chi khi con tag `ai-draft` (SRS 4.3, muc post_internal_note_on_draft).
+        if args["model"] == "crm.lead":
+            if not self._odoo.record_has_ai_tag(args["record_id"]):
+                raise GovernedError(
+                    ErrorCode.POLICY_VIOLATION,
+                    "Chi duoc ghi note len crm.lead con tag 'ai-draft'",
+                )
+        else:
+            state = self._odoo.read_state(args["model"], args["record_id"])
+            if state != "draft":
+                raise GovernedError(
+                    ErrorCode.POLICY_VIOLATION,
+                    f"Chi duoc ghi note len ban ghi draft (state hien tai: '{state}')",
+                )
         note_id = self._odoo.post_internal_note(args["model"], args["record_id"], args["body_text"])
         return HandlerResult(
             data={"note_id": note_id},

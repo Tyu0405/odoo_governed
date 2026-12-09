@@ -35,10 +35,11 @@ Server này cung cấp 3 năng lực chính:
 - **Egress có kiểm soát:** `DATA_EGRESS_POLICY=local_only` chặn mọi outbound
   tới domain LLM/embedding cloud; `cloud_zdr` chỉ cho endpoint đã khai báo.
 
-## Hiện trạng (Phase 0)
+## Hiện trạng (Phase 1)
 
-Khung chạy được, lint/type/test xanh trên CI. Theo module trong
-`src/odoo_governed/`:
+MCP server nói chuyện được với **Odoo 19 thật** trong sandbox Docker qua
+JSON-2 API bằng service user ít quyền `svc_odoo_governed`. Lint/type/test
+xanh. Theo module trong `src/odoo_governed/`:
 
 - `config.py` — pydantic-settings: `APP_ENV`, `EXPECTED_ODOO_DB`,
   `DATA_EGRESS_POLICY`, `PROD_LOCK`; không có default nào trỏ vào prod thật.
@@ -50,34 +51,60 @@ Khung chạy được, lint/type/test xanh trên CI. Theo module trong
 - `policy/` — engine đọc `policies/policy.yaml` (role × tool × env, field
   redaction), rate limit 2 tier, kill switch 3 mức.
 - `audit/` — audit logger append-only + redactor che secret trước khi ghi.
-- `adapters/odoo/` — transport `Json2Transport` (httpx), `OdooAdapter`,
-  allowlist cứng model/method/field, `env_guard` startup handshake.
+- `adapters/odoo/` — `Json2Transport` chạy JSON-2 thật (`POST
+  /json/2/<model>/<method>`, body kwargs phẳng + `ids`/`context`, bearer API
+  key + `X-Odoo-Database`, retry chỉ cho đọc idempotent), `OdooAdapter` đối
+  chiếu thật vendor (vat→email→name), contact (email→phone→name), product
+  (SKU→name), verify tồn kho; allowlist cứng model/method/field, `env_guard`
+  startup handshake đọc marker `governed.env` thật.
+- `addons/governed_service/` — addon Odoo nhỏ mount vào sandbox: nhóm
+  `group_governed_service` (không imply nhóm chức năng), `ir.model.access.csv`
+  theo SRS 7.1, `ir.rule` ép draft-only/`ai-draft`/no-unlink/create-only,
+  marker `ir.config_parameter` `governed.env=sandbox`, tag `crm.tag`
+  `ai-draft`, user `svc_odoo_governed`, test `--test-tags governed_service`
+  (10 test pass trên Odoo 19).
 - `rag/` — chunking, `EmbeddingProvider`, SQL hybrid retrieval
   (HNSW + FTS + RRF + RBAC pre-filter), `CitationVerifier`.
 - `extract/` — schema `VendorBillExtraction`/`RfqExtraction` (Pydantic strict),
   math check theo currency, scanner chống prompt injection.
 - `egress/` — `EgressFilter` thi hành `DATA_EGRESS_POLICY`.
 - `store/`, `db/` — Postgres stores (psycopg 3) + runner `migrations/*.sql`.
-- `cli/` — `odoo-gov`: `migrate`, `serve`, `keys`, `killswitch`, `demo`.
+- `cli/` — `odoo-gov`: `migrate`, `serve`, `keys`, `killswitch`, `demo`;
+  `demo seed` provision thật (compose up → `odoo -i governed_service` →
+  `odoo shell` seed_svc/key/partners/products/stock → ghi
+  `deploy/.env.sandbox`), `demo reset` xóa bản ghi AI + upsert lại (~4s),
+  cả hai idempotent và khóa cứng chỉ trên sandbox local.
 
 Test: `tests/unit/` + `tests/safety/` (đặt tên theo mã `TC-SEC-*`, `TC-ENV-*`),
 chạy trên CI kèm job Postgres/pgvector thật.
 
 ### Chưa làm / còn là stub
 
-- Kết nối **Odoo JSON-2 thật**: code transport đã có nhưng mới chạy với
-  `FakeOdooTransport`; các handler đối chiếu partner/SKU/tồn kho đang là stub.
 - **Retriever pgvector end-to-end**: SQL hybrid đã viết và có test trên PG thật,
   nhưng `hybrid_rag_query` trong server chưa nối vào pipeline hoàn chỉnh.
-- `demo seed`/`demo reset` chưa ghi dữ liệu lên Odoo (chỉ có seed_data + khóa
-  an toàn).
-- **Extractor LLM thật chưa chọn**: hiện chỉ có `FakeExtractor` đọc fixture.
+- **Extractor LLM thật chưa chọn**: hiện chỉ có `FakeExtractor` đọc fixture;
+  `extract_and_create_draft_*` dùng được trong demo với file JSON theo schema.
 - `LegacyTransport` (Odoo 17/18 XML-RPC) chỉ là placeholder.
+- Service `mcp` trong compose sandbox chưa build/verify (đã chạy server trên
+  host trỏ vào Odoo container).
+
+### Ghi chú bảo mật (đã kiểm chứng trên Odoo 19)
+
+- `svc_odoo_governed` KHÔNG thuộc nhóm Billing/Sales: `action_post`,
+  `action_confirm`, `unlink`, write partner/config/user đều bị Odoo chặn
+  (AccessError → server map `POLICY_VIOLATION`). Caveat cũ "record rule không
+  chặn chuyển trạng thái" không còn đúng trên Odoo 19 vì svc thiếu group
+  pháp lý — lớp chặn chính vẫn là tool/method allowlist của server.
+- `crm.lead` do svc tạo bắt buộc có tag `ai-draft` (record rule); lead không
+  tag không sửa/xóa được bởi svc.
+- `ir.attachment`/`mail.message`: svc chỉ create (message chỉ khi
+  `partner_ids` rỗng = không gửi email).
 
 ### Lộ trình ngắn
 
-- **Phase 1:** nối Odoo 19 JSON-2 thật trong sandbox, hoàn thiện pipeline RAG +
-  ingestion trên pgvector, `demo seed/reset` ghi dữ liệu lên Odoo sandbox.
+- **Phase 1 (đang làm):** Odoo 19 JSON-2 thật trong sandbox + addon
+  least-privilege + `demo seed/reset` ghi dữ liệu thật — xong phần Odoo;
+  còn pipeline RAG + ingestion trên pgvector.
 - **Phase 2:** chọn & tích hợp LLM extractor (tôn trọng `DATA_EGRESS_POLICY`),
   audit export/archive, chuẩn bị deploy prod.
 - **Phase 3+:** hardening cho production, mở rộng transport cho phiên bản Odoo
@@ -100,9 +127,11 @@ chạy trên CI kèm job Postgres/pgvector thật.
 │   └── cli/               # odoo-gov CLI
 ├── migrations/            # SQL thuần (psycopg 3)
 ├── policies/policy.yaml   # ma trận role × tool × env
+├── addons/governed_service/  # addon Odoo: nhóm/ACL/record rule svc ít quyền
 ├── deploy/                # Dockerfile, compose.sandbox.yml, compose.prod.yml,
 │                          # .env.sandbox.example, .env.prod.example
 ├── sandbox/seed_data/     # dữ liệu giả lập 100% (partners, products, SOP, chứng từ mẫu)
+├── sandbox/scripts/       # odoo_seed.py / odoo_reset.py / seed_lib.py (chạy trong odoo shell)
 └── tests/                 # unit/ + safety/ (TC-SEC-*, TC-ENV-*)
 ```
 
@@ -115,15 +144,18 @@ uv run ruff format --check
 uv run mypy
 uv run pytest              # bỏ qua test cần Postgres/Odoo thật
 uv run pytest -m postgres  # cần GOV_TEST_DATABASE_URL trỏ tới pgvector/pgvector:pg16
+uv run pytest -m odoo      # cần GOV_TEST_ODOO_URL/DB/KEY trỏ tới Odoo sandbox
 ```
 
 ## Dựng sandbox
 
 ```bash
 cp deploy/.env.sandbox.example deploy/.env.sandbox   # điền giá trị
-docker compose -f deploy/compose.sandbox.yml up -d
+# SANDBOX_ODOO_PORT: cổng host cho Odoo (mặc định 18069; KHÔNG dùng 8069 nếu
+# cổng đó là tunnel tới Odoo prod).
+APP_ENV=sandbox uv run odoo-gov demo seed   # tự compose up + cài module + seed
 uv run odoo-gov migrate
-uv run odoo-gov demo seed
+uv run odoo-gov demo reset                  # khôi phục seed_data (~4s)
 ```
 
 Chạy MCP server:

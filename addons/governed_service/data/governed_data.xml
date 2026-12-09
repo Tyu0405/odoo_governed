@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <!-- Marker env cho startup handshake (FR-ENV-01). Gia tri mac dinh
+         'sandbox'; deploy prod PHAI doi sang 'prod' sau khi cai addon. -->
+    <record id="param_governed_env" model="ir.config_parameter">
+        <field name="key">governed.env</field>
+        <field name="value">sandbox</field>
+    </record>
+
+    <!-- Tag danh dau ban ghi do AI tao (FR-DOC-08). -->
+    <record id="tag_ai_draft" model="crm.tag">
+        <field name="name">ai-draft</field>
+        <field name="color">4</field>
+    </record>
+
+    <!-- Tai khoan dich vu least-privilege. Khong password (chi API key),
+         thuoc group_user (internal) + nhom governed de record rule ap dung. -->
+    <record id="user_svc_odoo_governed" model="res.users">
+        <field name="login">svc_odoo_governed</field>
+        <field name="name">svc_odoo_governed (AI governed service)</field>
+        <field name="password"></field>
+        <field name="group_ids" eval="[(4, ref('base.group_user')), (4, ref('group_governed_service'))]"/>
+        <field name="notification_type">inbox</field>
+    </record>
+</odoo>

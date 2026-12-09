@@ -8,13 +8,10 @@ from __future__ import annotations
 
 import argparse
 import sys
-from pathlib import Path
 
 from odoo_governed.adapters.odoo.client import OdooAdapter
 from odoo_governed.config import Settings, get_settings
 from odoo_governed.errors import EnvMismatchFatal, GovernedError
-
-SEED_DIR = Path(__file__).resolve().parents[3] / "sandbox" / "seed_data"
 
 
 def demo_reset_allowed(app_env: str, odoo_env: str | None, prod_lock: bool) -> tuple[bool, str]:
@@ -136,25 +133,19 @@ def cmd_killswitch(args: argparse.Namespace) -> int:
 
 
 def cmd_demo(args: argparse.Namespace) -> int:
+    from odoo_governed.cli.demo import demo_reset, demo_seed
+
     settings = get_settings()
-    adapter = _adapter_from(settings)
-    try:
-        odoo_env = adapter.get_governed_env()
-    except Exception:
-        odoo_env = None
-    ok, reason = demo_reset_allowed(settings.app_env, odoo_env, settings.prod_lock)
-    if not ok:
-        print(f"DEMO_LOCKED: {reason}", file=sys.stderr)
-        return 3
-    # TODO(Phase 1/2): noi Odoo that de seed/reset du lieu.
-    # Phase 0: chi validate khung + doc seed_data dir.
+    odoo_env = None
+    if settings.odoo_service_api_key and not settings.odoo_service_api_key.startswith("CHANGE_ME"):
+        try:
+            odoo_env = _adapter_from(settings).get_governed_env()
+        except Exception:
+            odoo_env = None
     if args.demo_cmd == "seed":
-        files = sorted(p.name for p in SEED_DIR.glob("*.json"))
-        print(f"seed sandbox: {len(files)} fixture(s): {', '.join(files)}")
-        return 0
+        return demo_seed(settings)
     if args.demo_cmd == "reset":
-        print("demo reset: khoi phuc sandbox ve seed_data (stub Phase 0)")
-        return 0
+        return demo_reset(settings, odoo_env=odoo_env)
     return 2
 
 
