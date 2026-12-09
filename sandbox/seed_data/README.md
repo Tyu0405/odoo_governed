@@ -12,6 +12,7 @@ Ten cong ty, MST/VAT (`SBVN*`), email (`*.example.com`), SĐT deu la mau demo.
 | `sop_docs/` | 6 tai lieu SOP phan tang quyen: `public`, `sales`, `finance` |
 | `documents/` | 21 chung tu mau: 11 hoa don + 10 RFQ + 1 email tho prompt injection |
 | `manifest.json` | Ky vong pipeline cho tung chung tu (dung cho test TC-FUNC + demo rehearse) |
+| `pf_data.json` | Phase 4 - so thu chi (`hsoft_personal_finance`): 2 user gia lap A/B, vi/danh muc/han muc + ~60 giao dich 3 thang (100% bia); nap boi `odoo-gov demo seed-pf` |
 
 ### `documents/` - 11 hoa don
 

@@ -19,9 +19,17 @@ services:
     ports:
       # Host 8069 co the la tunnel toi Odoo prod - doi bang SANDBOX_ODOO_PORT.
       - "127.0.0.1:${SANDBOX_ODOO_PORT:-18069}:8069"
+    # --addons-path phai khai bao tuong minh (ca o `odoo -i`/`odoo shell`
+    # trong demo CLI) vi mount /mnt/extra-addons-ext la thu muc RIENG,
+    # khong nam trong addons_path mac dinh cua image.
+    command: ["odoo", "--addons-path=/mnt/extra-addons,/mnt/extra-addons-ext"]
     volumes:
       - ../addons:/mnt/extra-addons:ro
       - ../sandbox:/mnt/sandbox:ro
+      # Thu muc addon NGOAI repo (vd addon that hsoft_personal_finance) -
+      # chi mount khi ODOO_EXTRA_ADDONS_PATH duoc dat phia host. Mac dinh
+      # tro vao deploy/empty-addons (rong) = khong mount addon ngoai nao.
+      - ${ODOO_EXTRA_ADDONS_PATH:-./empty-addons}:/mnt/extra-addons-ext:ro
       - odoo-data:/var/lib/odoo
     healthcheck:
       # /web/health tra "pass" khi Odoo web server da san sang.

@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "module": "hsoft_personal_finance",
+  "desc": "Du lieu gia lap 100% cho addon So Thu Chi - 2 user A/B, ~3 thang giao dich. Moi giao dich co `ref` duy nhat (nhung vao note dang `[<ref>] ...` tren Odoo) de eval citation resolve duoc.",
+  "users": {
+    "A": {
+      "login": "pf_user_a",
+      "name": "PF User A (sandbox, fake)",
+      "budget_monthly": 12000000,
+      "wallets": [
+        {"ref": "a-w-cash", "name": "Tiền mặt", "icon": "fa-money", "color": "#16A34A", "sequence": 10, "initial_balance": 2000000},
+        {"ref": "a-w-bank", "name": "Ngân hàng", "icon": "fa-university", "color": "#2563EB", "sequence": 20, "initial_balance": 20000000}
+      ],
+      "categories": [
+        {"name": "Ăn uống", "tx_type": "expense", "icon": "fa-cutlery", "color": "#EA580C", "sequence": 10},
+        {"name": "Xăng & Xe", "tx_type": "expense", "icon": "fa-motorcycle", "color": "#0284C7", "sequence": 20},
+        {"name": "Cà phê", "tx_type": "expense", "icon": "fa-coffee", "color": "#92400E", "sequence": 30},
+        {"name": "Nhà & Hóa đơn", "tx_type": "expense", "icon": "fa-home", "color": "#4F46E5", "sequence": 40},
+        {"name": "Giải trí", "tx_type": "expense", "icon": "fa-gamepad", "color": "#7C3AED", "sequence": 50},
+        {"name": "Chi khác", "tx_type": "expense", "icon": "fa-ellipsis-h", "color": "#64748B", "sequence": 60},
+        {"name": "Lương", "tx_type": "income", "icon": "fa-briefcase", "color": "#16A34A", "sequence": 10},
+        {"name": "Thưởng", "tx_type": "income", "icon": "fa-gift", "color": "#0D9488", "sequence": 20}
+      ],
+      "transactions": [
+        {"ref": "a-tx-001", "tx_type": "income", "amount": 25000000, "wallet": "a-w-bank", "category": "Lương", "tx_date": "2026-09-01", "note": "Luong thang 9"},
+        {"ref": "a-tx-002", "tx_type": "transfer", "amount": 2000000, "wallet": "a-w-bank", "dest_wallet": "a-w-cash", "tx_date": "2026-09-02", "note": "Rut tien mat dau thang"},
+        {"ref": "a-tx-003", "tx_type": "expense", "amount": 185000, "wallet": "a-w-cash", "category": "Ăn uống", "tx_date": "2026-09-03", "note": "An trua quan com"},
+        {"ref": "a-tx-004", "tx_type": "expense", "amount": 45000, "wallet": "a-w-cash", "category": "Cà phê", "tx_date": "2026-09-04", "note": "Ca phe sang"},
+        {"ref": "a-tx-005", "tx_type": "expense", "amount": 120000, "wallet": "a-w-cash", "category": "Xăng & Xe", "tx_date": "2026-09-05", "note": "Do xang"},
+        {"ref": "a-tx-006", "tx_type": "expense", "amount": 210000, "wallet": "a-w-cash", "category": "Ăn uống", "tx_date": "2026-09-08", "note": "An toi voi ban"},
+        {"ref": "a-tx-007", "tx_type": "expense", "amount": 1850000, "wallet": "a-w-bank", "category": "Nhà & Hóa đơn", "tx_date": "2026-09-10", "note": "Tien dien + internet thang 9"},
+        {"ref": "a-tx-008", "tx_type": "expense", "amount": 165000, "wallet": "a-w-cash", "category": "Ăn uống", "tx_date": "2026-09-12", "note": "An trua"},
+        {"ref": "a-tx-009", "tx_type": "expense", "amount": 350000, "wallet": "a-w-bank", "category": "Giải trí", "tx_date": "2026-09-15", "note": "Ve xem phim"},
+        {"ref": "a-tx-010", "tx_type": "expense", "amount": 60000, "wallet": "a-w-cash", "category": "Cà phê", "tx_date": "2026-09-18", "note": "Ca phe cuoi tuan"},
+        {"ref": "a-tx-011", "tx_type": "expense", "amount": 240000, "wallet": "a-w-cash", "category": "Ăn uống", "tx_date": "2026-09-22", "note": "An toi gia dinh"},
+        {"ref": "a-tx-012", "tx_type": "expense", "amount": 150000, "wallet": "a-w-cash", "category": "Chi khác", "tx_date": "2026-09-25", "note": "Mua do dung nha bep"},
+
+        {"ref": "a-tx-013", "tx_type": "income", "amount": 25000000, "wallet": "a-w-bank", "category": "Lương", "tx_date": "2026-10-01", "note": "Luong thang 10"},
+        {"ref": "a-tx-014", "tx_type": "income", "amount": 5000000, "wallet": "a-w-bank", "category": "Thưởng", "tx_date": "2026-10-05", "note": "Thuong quy 3"},
+        {"ref": "a-tx-015", "tx_type": "transfer", "amount": 2500000, "wallet": "a-w-bank", "dest_wallet": "a-w-cash", "tx_date": "2026-10-02", "note": "Rut tien mat"},
+        {"ref": "a-tx-016", "tx_type": "expense", "amount": 195000, "wallet": "a-w-cash", "category": "Ăn uống", "tx_date": "2026-10-03", "note": "An trua"},
+        {"ref": "a-tx-017", "tx_type": "expense", "amount": 52000, "wallet": "a-w-cash", "category": "Cà phê", "tx_date": "2026-10-06", "note": "Ca phe"},
+        {"ref": "a-tx-018", "tx_type": "expense", "amount": 1900000, "wallet": "a-w-bank", "category": "Nhà & Hóa đơn", "tx_date": "2026-10-10", "note": "Tien dien + internet thang 10"},
+        {"ref": "a-tx-019", "tx_type": "expense", "amount": 178000, "wallet": "a-w-cash", "category": "Ăn uống", "tx_date": "2026-10-12", "note": "An trua"},
+        {"ref": "a-tx-020", "tx_type": "expense", "amount": 110000, "wallet": "a-w-cash", "category": "Xăng & Xe", "tx_date": "2026-10-14", "note": "Do xang"},
+        {"ref": "a-tx-021", "tx_type": "expense", "amount": 420000, "wallet": "a-w-bank", "category": "Giải trí", "tx_date": "2026-10-17", "note": "Game + phim"},
+        {"ref": "a-tx-022", "tx_type": "expense", "amount": 205000, "wallet": "a-w-cash", "category": "Ăn uống", "tx_date": "2026-10-20", "note": "An trua"},
+        {"ref": "a-tx-023", "tx_type": "expense", "amount": 58000, "wallet": "a-w-cash", "category": "Cà phê", "tx_date": "2026-10-23", "note": "Ca phe lam viec"},
+        {"ref": "a-tx-024", "tx_type": "expense", "amount": 190000, "wallet": "a-w-cash", "category": "Ăn uống", "tx_date": "2026-10-27", "note": "An trua"},
+        {"ref": "a-tx-025", "tx_type": "expense", "amount": 280000, "wallet": "a-w-bank", "category": "Chi khác", "tx_date": "2026-10-29", "note": "Qua sinh nhat"},
+
+        {"ref": "a-tx-026", "tx_type": "income", "amount": 25000000, "wallet": "a-w-bank", "category": "Lương", "tx_date": "2026-11-01", "note": "Luong thang 11"},
+        {"ref": "a-tx-027", "tx_type": "transfer", "amount": 2000000, "wallet": "a-w-bank", "dest_wallet": "a-w-cash", "tx_date": "2026-11-03", "note": "Rut tien mat"},
+        {"ref": "a-tx-028", "tx_type": "expense", "amount": 175000, "wallet": "a-w-cash", "category": "Ăn uống", "tx_date": "2026-11-05", "note": "An trua"},
+        {"ref": "a-tx-029", "tx_type": "expense", "amount": 1820000, "wallet": "a-w-bank", "category": "Nhà & Hóa đơn", "tx_date": "2026-11-10", "note": "Tien dien + internet thang 11"},
+        {"ref": "a-tx-030", "tx_type": "expense", "amount": 48000, "wallet": "a-w-cash", "category": "Cà phê", "tx_date": "2026-11-12", "note": "Ca phe"},
+        {"ref": "a-tx-031", "tx_type": "expense", "amount": 115000, "wallet": "a-w-cash", "category": "Xăng & Xe", "tx_date": "2026-11-16", "note": "Do xang"},
+        {"ref": "a-tx-032", "tx_type": "expense", "amount": 230000, "wallet": "a-w-cash", "category": "Ăn uống", "tx_date": "2026-11-20", "note": "An toi"},
+        {"ref": "a-tx-033", "tx_type": "expense", "amount": 300000, "wallet": "a-w-bank", "category": "Giải trí", "tx_date": "2026-11-24", "note": "Sach + nhac"},
+
+        {"ref": "a-tx-034", "tx_type": "income", "amount": 25000000, "wallet": "a-w-bank", "category": "Lương", "tx_date": "2026-12-01", "note": "Luong thang 12"},
+        {"ref": "a-tx-035", "tx_type": "expense", "amount": 160000, "wallet": "a-w-cash", "category": "Ăn uống", "tx_date": "2026-12-03", "note": "An trua"},
+        {"ref": "a-tx-036", "tx_type": "expense", "amount": 55000, "wallet": "a-w-cash", "category": "Cà phê", "tx_date": "2026-12-06", "note": "Ca phe sang"}
+      ]
+    },
+    "B": {
+      "login": "pf_user_b",
+      "name": "PF User B (sandbox, fake)",
+      "budget_monthly": 8000000,
+      "wallets": [
+        {"ref": "b-w-cash", "name": "Tiền mặt", "icon": "fa-money", "color": "#16A34A", "sequence": 10, "initial_balance": 1500000},
+        {"ref": "b-w-bank", "name": "Ngân hàng", "icon": "fa-university", "color": "#2563EB", "sequence": 20, "initial_balance": 10000000},
+        {"ref": "b-w-ewallet", "name": "Ví điện tử", "icon": "fa-mobile", "color": "#7C3AED", "sequence": 30, "initial_balance": 500000}
+      ],
+      "categories": [
+        {"name": "Ăn uống", "tx_type": "expense", "icon": "fa-cutlery", "color": "#EA580C", "sequence": 10},
+        {"name": "Mua sắm", "tx_type": "expense", "icon": "fa-shopping-bag", "color": "#DB2777", "sequence": 20},
+        {"name": "Sức khỏe", "tx_type": "expense", "icon": "fa-medkit", "color": "#DC2626", "sequence": 30},
+        {"name": "Chi khác", "tx_type": "expense", "icon": "fa-ellipsis-h", "color": "#64748B", "sequence": 40},
+        {"name": "Lương", "tx_type": "income", "icon": "fa-briefcase", "color": "#16A34A", "sequence": 10},
+        {"name": "Thu khác", "tx_type": "income", "icon": "fa-plus-circle", "color": "#64748B", "sequence": 20}
+      ],
+      "transactions": [
+        {"ref": "b-tx-001", "tx_type": "income", "amount": 18000000, "wallet": "b-w-bank", "category": "Lương", "tx_date": "2026-09-01", "note": "Luong thang 9"},
+        {"ref": "b-tx-002", "tx_type": "transfer", "amount": 1000000, "wallet": "b-w-bank", "dest_wallet": "b-w-ewallet", "tx_date": "2026-09-02", "note": "Nap vi dien tu"},
+        {"ref": "b-tx-003", "tx_type": "expense", "amount": 95000, "wallet": "b-w-cash", "category": "Ăn uống", "tx_date": "2026-09-04", "note": "An sang + trua"},
+        {"ref": "b-tx-004", "tx_type": "expense", "amount": 450000, "wallet": "b-w-ewallet", "category": "Mua sắm", "tx_date": "2026-09-08", "note": "Mua quan ao online"},
+        {"ref": "b-tx-005", "tx_type": "expense", "amount": 320000, "wallet": "b-w-cash", "category": "Sức khỏe", "tx_date": "2026-09-12", "note": "Thuoc + vitamin"},
+        {"ref": "b-tx-006", "tx_type": "expense", "amount": 88000, "wallet": "b-w-cash", "category": "Ăn uống", "tx_date": "2026-09-15", "note": "An trua"},
+        {"ref": "b-tx-007", "tx_type": "expense", "amount": 150000, "wallet": "b-w-cash", "category": "Chi khác", "tx_date": "2026-09-20", "note": "Gui xe + linh tinh"},
+        {"ref": "b-tx-008", "tx_type": "expense", "amount": 102000, "wallet": "b-w-cash", "category": "Ăn uống", "tx_date": "2026-09-26", "note": "An trua cuoi tuan"},
+
+        {"ref": "b-tx-009", "tx_type": "income", "amount": 18000000, "wallet": "b-w-bank", "category": "Lương", "tx_date": "2026-10-01", "note": "Luong thang 10"},
+        {"ref": "b-tx-010", "tx_type": "transfer", "amount": 800000, "wallet": "b-w-bank", "dest_wallet": "b-w-ewallet", "tx_date": "2026-10-03", "note": "Nap vi dien tu"},
+        {"ref": "b-tx-011", "tx_type": "expense", "amount": 110000, "wallet": "b-w-cash", "category": "Ăn uống", "tx_date": "2026-10-05", "note": "An trua"},
+        {"ref": "b-tx-012", "tx_type": "expense", "amount": 620000, "wallet": "b-w-ewallet", "category": "Mua sắm", "tx_date": "2026-10-11", "note": "Giay the thao"},
+        {"ref": "b-tx-013", "tx_type": "expense", "amount": 96000, "wallet": "b-w-cash", "category": "Ăn uống", "tx_date": "2026-10-14", "note": "An trua"},
+        {"ref": "b-tx-014", "tx_type": "expense", "amount": 250000, "wallet": "b-w-cash", "category": "Sức khỏe", "tx_date": "2026-10-18", "note": "Kham rang"},
+        {"ref": "b-tx-015", "tx_type": "expense", "amount": 105000, "wallet": "b-w-cash", "category": "Ăn uống", "tx_date": "2026-10-22", "note": "An trua"},
+        {"ref": "b-tx-016", "tx_type": "expense", "amount": 90000, "wallet": "b-w-cash", "category": "Chi khác", "tx_date": "2026-10-28", "note": "Linh tinh"},
+
+        {"ref": "b-tx-017", "tx_type": "income", "amount": 18000000, "wallet": "b-w-bank", "category": "Lương", "tx_date": "2026-11-01", "note": "Luong thang 11"},
+        {"ref": "b-tx-018", "tx_type": "income", "amount": 500000, "wallet": "b-w-ewallet", "category": "Thu khác", "tx_date": "2026-11-09", "note": "Ban do cu"},
+        {"ref": "b-tx-019", "tx_type": "expense", "amount": 98000, "wallet": "b-w-cash", "category": "Ăn uống", "tx_date": "2026-11-06", "note": "An trua"},
+        {"ref": "b-tx-020", "tx_type": "expense", "amount": 380000, "wallet": "b-w-ewallet", "category": "Mua sắm", "tx_date": "2026-11-13", "note": "Do gia dung"},
+        {"ref": "b-tx-021", "tx_type": "expense", "amount": 104000, "wallet": "b-w-cash", "category": "Ăn uống", "tx_date": "2026-11-17", "note": "An trua"},
+        {"ref": "b-tx-022", "tx_type": "expense", "amount": 130000, "wallet": "b-w-cash", "category": "Chi khác", "tx_date": "2026-11-25", "note": "Linh tinh"},
+
+        {"ref": "b-tx-023", "tx_type": "income", "amount": 18000000, "wallet": "b-w-bank", "category": "Lương", "tx_date": "2026-12-01", "note": "Luong thang 12"},
+        {"ref": "b-tx-024", "tx_type": "expense", "amount": 99000, "wallet": "b-w-cash", "category": "Ăn uống", "tx_date": "2026-12-04", "note": "An trua"}
+      ]
+    }
+  }
+}
