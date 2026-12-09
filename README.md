@@ -239,12 +239,16 @@ odoo-gov audit verify /backup/audit/2027-01/manifest.json   # tinh lai sha256 + 
 ```
 
 `--env` bắt buộc khớp `APP_ENV`. Đọc bằng tài khoản chỉ-SELECT
-(`AUDIT_EXPORT_DATABASE_URL`, role `mcp_audit_ro` từ migration 0002; fallback
-`DATABASE_URL`), transaction `READ ONLY`, ghi file tạm rồi hard-link (atomic,
-không ghi đè). `manifest.json` gồm env/from/to, số dòng, first/last, sha256 +
-bytes từng file, schema_version, exported_at, tool version. Mỗi export tự ghi
-1 dòng vào `audit_logs`; export không sửa/xóa dòng nào (TODO: xóa dữ liệu hot
-> 365 ngày sau khi verify).
+(`AUDIT_EXPORT_DATABASE_URL`; fallback `DATABASE_URL`), transaction
+`READ ONLY`, ghi file tạm rồi hard-link (atomic, không ghi đè). Migration 0002
+tạo role `mcp_audit_ro` ở chế độ **NOLOGIN** (không password mặc định trong
+repo): operator tự cấp truy cập khi deploy — `ALTER ROLE mcp_audit_ro LOGIN
+PASSWORD '<bí mật>'` hoặc `GRANT mcp_audit_ro TO <user_đọc>`. Mỗi thư mục
+`--out` chỉ chứa **một** bản export (`manifest.json` + data file) — dùng thư
+mục riêng cho mỗi lần export. `manifest.json` gồm env/from/to, số dòng,
+first/last, sha256 + bytes từng file, schema_version, exported_at, tool
+version. Mỗi export tự ghi 1 dòng vào `audit_logs`; export không sửa/xóa dòng
+nào (TODO: xóa dữ liệu hot > 365 ngày sau khi verify).
 
 ## Giấy phép
 
