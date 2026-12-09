@@ -1,0 +1,189 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <!-- Cac model CHI DOC cho svc: chan moi create/write/unlink
+         (domain FALSE) ke ca khi group_user cap ACL ghi. -->
+
+    <record id="rule_ro_res_partner" model="ir.rule">
+        <field name="name">gov ro: res.partner</field>
+        <field name="model_id" ref="base.model_res_partner"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_product_product" model="ir.rule">
+        <field name="name">gov ro: product.product</field>
+        <field name="model_id" ref="product.model_product_product"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_product_template" model="ir.rule">
+        <field name="name">gov ro: product.template</field>
+        <field name="model_id" ref="product.model_product_template"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_product_pricelist" model="ir.rule">
+        <field name="name">gov ro: product.pricelist</field>
+        <field name="model_id" ref="product.model_product_pricelist"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_product_pricelist_item" model="ir.rule">
+        <field name="name">gov ro: product.pricelist.item</field>
+        <field name="model_id" ref="product.model_product_pricelist_item"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_product_category" model="ir.rule">
+        <field name="name">gov ro: product.category</field>
+        <field name="model_id" ref="product.model_product_category"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_stock_quant" model="ir.rule">
+        <field name="name">gov ro: stock.quant</field>
+        <field name="model_id" ref="stock.model_stock_quant"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_stock_move" model="ir.rule">
+        <field name="name">gov ro: stock.move</field>
+        <field name="model_id" ref="stock.model_stock_move"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_stock_location" model="ir.rule">
+        <field name="name">gov ro: stock.location</field>
+        <field name="model_id" ref="stock.model_stock_location"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_purchase_order" model="ir.rule">
+        <field name="name">gov ro: purchase.order</field>
+        <field name="model_id" ref="purchase.model_purchase_order"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_purchase_order_line" model="ir.rule">
+        <field name="name">gov ro: purchase.order.line</field>
+        <field name="model_id" ref="purchase.model_purchase_order_line"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_account_tax" model="ir.rule">
+        <field name="name">gov ro: account.tax</field>
+        <field name="model_id" ref="account.model_account_tax"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_account_account" model="ir.rule">
+        <field name="name">gov ro: account.account</field>
+        <field name="model_id" ref="account.model_account_account"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_account_journal" model="ir.rule">
+        <field name="name">gov ro: account.journal</field>
+        <field name="model_id" ref="account.model_account_journal"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_account_fiscal_position" model="ir.rule">
+        <field name="name">gov ro: account.fiscal.position</field>
+        <field name="model_id" ref="account.model_account_fiscal_position"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_account_payment_term" model="ir.rule">
+        <field name="name">gov ro: account.payment.term</field>
+        <field name="model_id" ref="account.model_account_payment_term"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_res_currency" model="ir.rule">
+        <field name="name">gov ro: res.currency</field>
+        <field name="model_id" ref="base.model_res_currency"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_crm_tag" model="ir.rule">
+        <field name="name">gov ro: crm.tag</field>
+        <field name="model_id" ref="sales_team.model_crm_tag"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_crm_team" model="ir.rule">
+        <field name="name">gov ro: crm.team</field>
+        <field name="model_id" ref="sales_team.model_crm_team"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_crm_stage" model="ir.rule">
+        <field name="name">gov ro: crm.stage</field>
+        <field name="model_id" ref="crm.model_crm_stage"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_uom_uom" model="ir.rule">
+        <field name="name">gov ro: uom.uom</field>
+        <field name="model_id" ref="uom.model_uom_uom"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <!-- uom.category khong con trong Odoo 19 - bo qua. -->
+    <record id="rule_ro_res_company" model="ir.rule">
+        <field name="name">gov ro: res.company</field>
+        <field name="model_id" ref="base.model_res_company"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_ir_sequence" model="ir.rule">
+        <field name="name">gov ro: ir.sequence</field>
+        <field name="model_id" ref="base.model_ir_sequence"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_mail_subtype" model="ir.rule">
+        <field name="name">gov ro: mail.message.subtype</field>
+        <field name="model_id" ref="mail.model_mail_message_subtype"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_ir_model" model="ir.rule">
+        <field name="name">gov ro: ir.model</field>
+        <field name="model_id" ref="base.model_ir_model"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_ro_ir_model_fields" model="ir.rule">
+        <field name="name">gov ro: ir.model.fields</field>
+        <field name="model_id" ref="base.model_ir_model_fields"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+</odoo>

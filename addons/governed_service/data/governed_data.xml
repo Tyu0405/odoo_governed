@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <!-- Marker env governed.env KHONG duoc addon ship san (fail-closed):
+         chi sandbox/scripts/seed_lib.py::ensure_marker tao gia tri 'sandbox'
+         sau khi kiem chung moi truong. Addon cai len Odoo that -> marker
+         vang mat -> startup handshake tu choi. -->
+
+    <!-- Tag danh dau ban ghi do AI tao (FR-DOC-08). -->
+    <record id="tag_ai_draft" model="crm.tag">
+        <field name="name">ai-draft</field>
+        <field name="color">4</field>
+    </record>
+
+    <!-- Tai khoan dich vu least-privilege. Khong password (chi API key),
+         thuoc group_user (internal) + nhom governed de record rule ap dung. -->
+    <record id="user_svc_odoo_governed" model="res.users">
+        <field name="login">svc_odoo_governed</field>
+        <field name="name">svc_odoo_governed (AI governed service)</field>
+        <field name="password"></field>
+        <field name="group_ids" eval="[(4, ref('base.group_user')), (4, ref('group_governed_service'))]"/>
+        <field name="notification_type">inbox</field>
+    </record>
+</odoo>

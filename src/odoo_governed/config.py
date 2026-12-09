@@ -19,7 +19,9 @@ EgressPolicy = Literal["local_only", "cloud_zdr"]
 class Settings(BaseSettings):
     """Bien moi truong cua service. Doc tu .env / environment."""
 
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
+    model_config = SettingsConfigDict(
+        env_file=(".env", "deploy/.env.sandbox"), extra="ignore", populate_by_name=True
+    )
 
     # --- Moi truong (FR-ENV-01) ---
     app_env: EnvName = Field(default="sandbox", alias="APP_ENV")

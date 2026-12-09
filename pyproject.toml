@@ -48,6 +48,12 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S105", "S106", "B008"]
 "migrations/**" = ["E501"]
+# sandbox/scripts chay BEN TRONG `odoo shell`: `env` la global cua shell,
+# exec/open duoc dung co y de tai script + lib.
+"sandbox/scripts/**" = ["F821", "S102", "SIM115", "UP031"]
+# __manifest__.py la dict literal (B018); tests/__init__.py import de Odoo
+# phat hien test (F401) - theo quy uoc addon Odoo.
+"addons/**" = ["B018", "F401"]
 
 [tool.mypy]
 python_version = "3.12"

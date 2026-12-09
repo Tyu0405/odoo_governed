@@ -15,7 +15,12 @@ services:
       USER: odoo
       PASSWORD: ${SANDBOX_ODOO_DB_PASSWORD:-sandbox_only_change_me}
     ports:
-      - "127.0.0.1:8069:8069"
+      # Host 8069 co the la tunnel toi Odoo prod - doi bang SANDBOX_ODOO_PORT.
+      - "127.0.0.1:${SANDBOX_ODOO_PORT:-18069}:8069"
+    volumes:
+      - ../addons:/mnt/extra-addons:ro
+      - ../sandbox:/mnt/sandbox:ro
+      - odoo-data:/var/lib/odoo
     networks: [sandbox]
 
   odoo-db:
@@ -81,3 +86,4 @@ networks:
 volumes:
   odoo-db-data:
   gov-db-data:
+  odoo-data:

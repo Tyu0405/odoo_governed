@@ -114,6 +114,8 @@ def odoo_transport() -> FakeOdooTransport:
             "account.move.read": [{"id": 1, "state": "draft"}],
             "account.move": [],
             "sale.order.read": [{"id": 1, "state": "sale"}],
+            "crm.tag": [{"id": 42, "name": "ai-draft"}],
+            "crm.lead": [{"id": 7, "tag_ids": [42]}],
         },
         db="odoo_sandbox",
     )

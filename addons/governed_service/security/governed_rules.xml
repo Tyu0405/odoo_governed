@@ -1,0 +1,262 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <!-- Record rules cho nhom group_governed_service (SRS 7.1, tang 3).
+         Perm khong liet ke mac dinh = True nen phai set False ro rang.
+         Domain (0,'=',1) = FALSE_DOMAIN: chan moi thao tac do.
+         LUU Y: rule chi chan theo trang thai HANH GHI, khong chan duoc
+         method doi trang thai (action_post/action_confirm van viet duoc
+         len ban draft). Chuyen trang thai duoc chan o tang MCP tool
+         (khong co tool post/confirm) - xem README. -->
+
+    <!-- ===== account.move: draft-only, chi in_invoice, khong unlink ===== -->
+    <record id="rule_move_write_draft" model="ir.rule">
+        <field name="name">gov: move write chi khi draft</field>
+        <field name="model_id" ref="account.model_account_move"/>
+        <field name="domain_force">[('state', '=', 'draft')]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_move_create_in_invoice" model="ir.rule">
+        <field name="name">gov: move create chi in_invoice</field>
+        <field name="model_id" ref="account.model_account_move"/>
+        <field name="domain_force">[('move_type', '=', 'in_invoice')]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_move_unlink_deny" model="ir.rule">
+        <field name="name">gov: move khong unlink</field>
+        <field name="model_id" ref="account.model_account_move"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_move_line_write_draft" model="ir.rule">
+        <field name="name">gov: move.line write chi khi move draft</field>
+        <field name="model_id" ref="account.model_account_move_line"/>
+        <field name="domain_force">[('move_id.state', '=', 'draft')]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_move_line_create_in_invoice" model="ir.rule">
+        <field name="name">gov: move.line create chi tren in_invoice</field>
+        <field name="model_id" ref="account.model_account_move_line"/>
+        <field name="domain_force">[('move_id.move_type', '=', 'in_invoice')]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_move_line_unlink_deny" model="ir.rule">
+        <field name="name">gov: move.line khong unlink</field>
+        <field name="model_id" ref="account.model_account_move_line"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+
+    <!-- ===== crm.lead: chi ban ghi tag ai-draft, khong unlink ===== -->
+    <record id="rule_lead_write_ai_draft" model="ir.rule">
+        <field name="name">gov: lead write chi khi co tag ai-draft</field>
+        <field name="model_id" ref="crm.model_crm_lead"/>
+        <field name="domain_force">[('tag_ids.name', '=', 'ai-draft')]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_lead_create_ai_draft" model="ir.rule">
+        <field name="name">gov: lead create bat buoc tag ai-draft</field>
+        <field name="model_id" ref="crm.model_crm_lead"/>
+        <field name="domain_force">[('tag_ids.name', '=', 'ai-draft')]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_lead_unlink_deny" model="ir.rule">
+        <field name="name">gov: lead khong unlink</field>
+        <field name="model_id" ref="crm.model_crm_lead"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+
+    <!-- ===== sale.order(+line): draft-only, khong unlink ===== -->
+    <record id="rule_sale_write_draft" model="ir.rule">
+        <field name="name">gov: sale.order write chi khi draft</field>
+        <field name="model_id" ref="sale.model_sale_order"/>
+        <field name="domain_force">[('state', '=', 'draft')]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_sale_unlink_deny" model="ir.rule">
+        <field name="name">gov: sale.order khong unlink</field>
+        <field name="model_id" ref="sale.model_sale_order"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_sale_line_write_draft" model="ir.rule">
+        <field name="name">gov: sale.order.line write chi khi order draft</field>
+        <field name="model_id" ref="sale.model_sale_order_line"/>
+        <field name="domain_force">[('order_id.state', '=', 'draft')]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_sale_line_create_draft" model="ir.rule">
+        <field name="name">gov: sale.order.line create chi tren order draft</field>
+        <field name="model_id" ref="sale.model_sale_order_line"/>
+        <field name="domain_force">[('order_id.state', '=', 'draft')]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_sale_line_unlink_deny" model="ir.rule">
+        <field name="name">gov: sale.order.line khong unlink</field>
+        <field name="model_id" ref="sale.model_sale_order_line"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+
+    <!-- ===== ir.attachment: create-only, chi gan vao 3 model nhap ===== -->
+    <record id="rule_attachment_create_models" model="ir.rule">
+        <field name="name">gov: attachment chi tao tren move/lead/order</field>
+        <field name="model_id" ref="base.model_ir_attachment"/>
+        <field name="domain_force">[('res_model', 'in', ('account.move', 'crm.lead', 'sale.order'))]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_attachment_write_deny" model="ir.rule">
+        <field name="name">gov: attachment khong write</field>
+        <field name="model_id" ref="base.model_ir_attachment"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_attachment_unlink_deny" model="ir.rule">
+        <field name="name">gov: attachment khong unlink</field>
+        <field name="model_id" ref="base.model_ir_attachment"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+
+    <!-- ===== mail.message: create-only, khong bao gio co nguoi nhan
+         (partner_ids rong => khong tao mail.notification/email) ===== -->
+    <record id="rule_message_create_no_recipients" model="ir.rule">
+        <field name="name">gov: message create chi khi khong co recipients</field>
+        <field name="model_id" ref="mail.model_mail_message"/>
+        <field name="domain_force">[('partner_ids', '=', False)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_message_write_deny" model="ir.rule">
+        <field name="name">gov: message khong write</field>
+        <field name="model_id" ref="mail.model_mail_message"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_message_unlink_deny" model="ir.rule">
+        <field name="name">gov: message khong unlink</field>
+        <field name="model_id" ref="mail.model_mail_message"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_followers_write_deny" model="ir.rule">
+        <field name="name">gov: followers khong write/unlink</field>
+        <field name="model_id" ref="mail.model_mail_followers"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_notification_write_deny" model="ir.rule">
+        <field name="name">gov: notification khong write/unlink</field>
+        <field name="model_id" ref="mail.model_mail_notification"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+
+    <!-- ===== ir.config_parameter: chi doc key governed.env ===== -->
+    <record id="rule_config_read_governed_env" model="ir.rule">
+        <field name="name">gov: chi doc ir.config_parameter governed.env</field>
+        <field name="model_id" ref="base.model_ir_config_parameter"/>
+        <field name="domain_force">[('key', '=', 'governed.env')]</field>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_config_write_deny" model="ir.rule">
+        <field name="name">gov: ir.config_parameter khong write/create/unlink</field>
+        <field name="model_id" ref="base.model_ir_config_parameter"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+
+    <!-- ===== ir.model.data: chi doc xmlid can thiet ===== -->
+    <record id="rule_model_data_read_scoped" model="ir.rule">
+        <field name="name">gov: chi doc ir.model.data cua mail/governed_service</field>
+        <field name="model_id" ref="base.model_ir_model_data"/>
+        <field name="domain_force">[('module', 'in', ('mail', 'governed_service'))]</field>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+    <record id="rule_model_data_write_deny" model="ir.rule">
+        <field name="name">gov: ir.model.data khong write/create/unlink</field>
+        <field name="model_id" ref="base.model_ir_model_data"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+
+    <!-- ===== res.users: svc chi doc chinh minh, khong duoc sua users ===== -->
+    <record id="rule_users_write_deny" model="ir.rule">
+        <field name="name">gov: res.users khong write/create/unlink</field>
+        <field name="model_id" ref="base.model_res_users"/>
+        <field name="domain_force">[(0, '=', 1)]</field>
+        <field name="perm_read" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_governed_service'))]"/>
+    </record>
+</odoo>
