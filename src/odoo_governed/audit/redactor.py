@@ -1,4 +1,4 @@
-"""Redactor che secret / API key / PII truoc khi ghi audit_logs (FR-MCP-05).
+"""Redactor che secret / API key / credential truoc khi ghi audit_logs (FR-MCP-05).
 
 TC-SEC-14b: sanitized_args phai mask sach secret nhung giu trace_id,
 caller_id, policy_decision.
