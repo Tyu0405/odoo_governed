@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     rag_min_similarity: float = Field(default=0.35, alias="RAG_MIN_SIMILARITY")
     embedding_dim: int = Field(default=1024, alias="EMBEDDING_DIM")
     embedding_model: str = Field(default="deterministic-fake", alias="EMBEDDING_MODEL")
+    embedding_cache_dir: str = Field(default="", alias="EMBEDDING_CACHE_DIR")
 
     def validate_startup(self) -> list[str]:
         """Tra ve danh sach loi cau hinh thieu truoc khi serve."""

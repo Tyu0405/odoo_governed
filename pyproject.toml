@@ -17,6 +17,11 @@ dependencies = [
 [project.scripts]
 odoo-gov = "odoo_governed.cli.main:main"
 
+[project.optional-dependencies]
+# Embedding local BAAI/bge-m3 qua ONNX Runtime (SRS D1) - khong bat buoc
+# cho CI/may yeu (dung EMBEDDING_MODEL=deterministic-fake).
+local-embed = ["onnxruntime==1.32.0", "tokenizers==0.23.3", "huggingface-hub==1.33.0", "numpy>=2.0"]
+
 [dependency-groups]
 dev = [
     "pytest==9.2.0",
@@ -61,7 +66,7 @@ warn_redundant_casts = true
 no_implicit_optional = true
 
 [[tool.mypy.overrides]]
-module = ["mcp.*"]
+module = ["mcp.*", "onnxruntime.*", "tokenizers.*", "huggingface_hub.*", "numpy.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

@@ -35,10 +35,10 @@ Server này cung cấp 3 năng lực chính:
 - **Egress có kiểm soát:** `DATA_EGRESS_POLICY=local_only` chặn mọi outbound
   tới domain LLM/embedding cloud; `cloud_zdr` chỉ cho endpoint đã khai báo.
 
-## Hiện trạng (Phase 0)
+## Hiện trạng (Phase 1)
 
-Khung chạy được, lint/type/test xanh trên CI. Theo module trong
-`src/odoo_governed/`:
+Khung chạy được, lint/type/test xanh trên CI; RAG + ingestion chạy end-to-end
+trên pgvector thật. Theo module trong `src/odoo_governed/`:
 
 - `config.py` — pydantic-settings: `APP_ENV`, `EXPECTED_ODOO_DB`,
   `DATA_EGRESS_POLICY`, `PROD_LOCK`; không có default nào trỏ vào prod thật.
@@ -52,13 +52,20 @@ Khung chạy được, lint/type/test xanh trên CI. Theo module trong
 - `audit/` — audit logger append-only + redactor che secret trước khi ghi.
 - `adapters/odoo/` — transport `Json2Transport` (httpx), `OdooAdapter`,
   allowlist cứng model/method/field, `env_guard` startup handshake.
-- `rag/` — chunking, `EmbeddingProvider`, SQL hybrid retrieval
-  (HNSW + FTS + RRF + RBAC pre-filter), `CitationVerifier`.
+- `rag/` — chunking, `EmbeddingProvider` (default `deterministic-fake` cho
+  CI; `bge-m3` local qua ONNX Runtime khi `EMBEDDING_MODEL=bge-m3`, cần
+  `uv sync --extra local-embed`; `local_only` chặn provider cloud), SQL
+  hybrid retrieval (HNSW + FTS + RRF + RBAC pre-filter), `CitationVerifier`,
+  `RagService` (retrieve → citation → abstain), `RagStore`
+  (in-memory + `PostgresRagStore`), `ingest` (idempotent theo SHA-256 nội
+  dung + `reindex` khi đổi model).
 - `extract/` — schema `VendorBillExtraction`/`RfqExtraction` (Pydantic strict),
   math check theo currency, scanner chống prompt injection.
 - `egress/` — `EgressFilter` thi hành `DATA_EGRESS_POLICY`.
 - `store/`, `db/` — Postgres stores (psycopg 3) + runner `migrations/*.sql`.
-- `cli/` — `odoo-gov`: `migrate`, `serve`, `keys`, `killswitch`, `demo`.
+- `cli/` — `odoo-gov`: `migrate`, `serve`, `keys`, `killswitch`, `demo`,
+  `rag ingest|reindex|stats`, `ingest` (file → bóc tách → math check →
+  idempotency → draft qua kernel).
 
 Test: `tests/unit/` + `tests/safety/` (đặt tên theo mã `TC-SEC-*`, `TC-ENV-*`),
 chạy trên CI kèm job Postgres/pgvector thật.
@@ -67,17 +74,21 @@ chạy trên CI kèm job Postgres/pgvector thật.
 
 - Kết nối **Odoo JSON-2 thật**: code transport đã có nhưng mới chạy với
   `FakeOdooTransport`; các handler đối chiếu partner/SKU/tồn kho đang là stub.
-- **Retriever pgvector end-to-end**: SQL hybrid đã viết và có test trên PG thật,
-  nhưng `hybrid_rag_query` trong server chưa nối vào pipeline hoàn chỉnh.
+- `hybrid_rag_query` đã nối retriever + `CitationVerifier` (answer kèm
+  `[DOC: ...]` hoặc abstain `INSUFFICIENT_EVIDENCE`; RBAC lọc ngay tầng SQL),
+  còn `include_odoo_live` (join dữ liệu Odoo live) là stub → trả warning.
 - `demo seed`/`demo reset` chưa ghi dữ liệu lên Odoo (chỉ có seed_data + khóa
   an toàn).
-- **Extractor LLM thật chưa chọn**: hiện chỉ có `FakeExtractor` đọc fixture.
+- **Extractor LLM thật chưa chọn**: hiện chỉ có `FakeExtractor` đọc fixture;
+  embedding cloud (`cloud:<vendor>:<model>`) chỉ đi qua `EgressFilter`, chưa
+  triển khai gọi thật.
 - `LegacyTransport` (Odoo 17/18 XML-RPC) chỉ là placeholder.
 
 ### Lộ trình ngắn
 
-- **Phase 1:** nối Odoo 19 JSON-2 thật trong sandbox, hoàn thiện pipeline RAG +
-  ingestion trên pgvector, `demo seed/reset` ghi dữ liệu lên Odoo sandbox.
+- **Phase 1 (đang chạy):** pipeline RAG + ingestion end-to-end trên pgvector;
+  còn lại: nối Odoo 19 JSON-2 thật trong sandbox, `demo seed/reset` ghi dữ
+  liệu lên Odoo sandbox.
 - **Phase 2:** chọn & tích hợp LLM extractor (tôn trọng `DATA_EGRESS_POLICY`),
   audit export/archive, chuẩn bị deploy prod.
 - **Phase 3+:** hardening cho production, mở rộng transport cho phiên bản Odoo
