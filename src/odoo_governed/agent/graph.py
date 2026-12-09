@@ -18,7 +18,7 @@ from langchain_core.messages import AIMessage, BaseMessage, ToolMessage
 from langgraph.graph import END, START, StateGraph
 from langgraph.graph.message import RemoveMessage, add_messages
 
-from odoo_governed.agent.tools import ToolCallRecorder
+from odoo_governed.agent.tools import WRITE_TOOLS, ToolCallRecorder
 from odoo_governed.errors import GovernedError
 from odoo_governed.rag.citations import ABSTAIN_MESSAGE, CitationVerifier
 
@@ -55,8 +55,27 @@ def build_graph(
     def tools_node(state: AgentState) -> dict[str, Any]:
         last = state["messages"][-1]
         out: list[ToolMessage] = []
+        write_seen = 0
         for tc in getattr(last, "tool_calls", []) or []:
             name = tc.get("name") or ""
+            if name in WRITE_TOOLS:
+                write_seen += 1
+                if write_seen > 1:
+                    # Fail-closed theo thiet ke LangGraph: interrupt() trong
+                    # cung 1 node replay theo index, nen nhieu lenh ghi song
+                    # song se bi ghi lap. Chi cho 1 lenh ghi moi lan - cac
+                    # lenh sau bi chan, LLM phai de xuat lai tung lenh.
+                    out.append(
+                        ToolMessage(
+                            content=(
+                                "LOI: he thong chi xu ly 1 lenh ghi moi lan de tranh "
+                                "ghi trung. Lenh nay CHUA duoc thuc hien - hay de xuat "
+                                "lai sau khi lenh truoc duoc nguoi dung xu ly."
+                            ),
+                            tool_call_id=tc.get("id") or "",
+                        )
+                    )
+                    continue
             t = tools_by_name.get(name)
             if t is None:
                 out.append(

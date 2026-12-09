@@ -66,6 +66,7 @@ class Runtime:
     policy: PolicyEngine
     credential_store: Any
     pf_resolver: Any
+    pf_idem_store: Any = None
     extractor: Any = None
     embedder: Any = None
 
@@ -86,6 +87,7 @@ def build_runtime(
     egress_config_store: Any = None,
     credential_store: Any = None,
     pf_resolver: Any = None,
+    pf_idem_store: Any = None,
 ) -> Runtime:
     """Dung day du runtime tu settings; cho phep inject fakes cho test."""
     audit_reader: Any
@@ -98,6 +100,7 @@ def build_runtime(
             PostgresFlagStore,
             PostgresJobStore,
             PostgresKeyStore,
+            PostgresPfIdempotencyStore,
             PostgresRagStore,
             PostgresUserCredentialStore,
         )
@@ -110,6 +113,8 @@ def build_runtime(
         audit_reader = PostgresAuditReader(settings.database_url)
         egress_config_store = egress_config_store or PostgresEgressConfigStore(settings.database_url)
         credential_store = credential_store or PostgresUserCredentialStore(settings.database_url)
+        if pf_idem_store is None:
+            pf_idem_store = PostgresPfIdempotencyStore(settings.database_url)
     else:
         from odoo_governed.admin.stores import (
             InMemoryAuditReader,
@@ -124,6 +129,10 @@ def build_runtime(
         audit_reader = InMemoryAuditReader(audit_store)
         egress_config_store = egress_config_store or InMemoryEgressConfigStore()
         credential_store = credential_store or InMemoryUserCredentialStore()
+        if pf_idem_store is None:
+            from odoo_governed.server.idempotency import InMemoryPfWriteIdempotencyStore
+
+            pf_idem_store = InMemoryPfWriteIdempotencyStore()
 
     # Cau hinh egress do admin luu DB UU TIEN hon env (bootstrap fallback).
     from odoo_governed.admin.service import resolve_egress_config
@@ -207,6 +216,7 @@ def build_runtime(
         rag=rag_service,
         policy=policy,
         pf_resolver=pf_resolver,
+        pf_idem_store=pf_idem_store,
     )
     kernel = GovernedKernel(
         settings=settings,
@@ -234,6 +244,7 @@ def build_runtime(
         policy=policy,
         credential_store=credential_store,
         pf_resolver=pf_resolver,
+        pf_idem_store=pf_idem_store,
         extractor=extractor,
         embedder=embedder,
     )

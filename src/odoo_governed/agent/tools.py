@@ -17,6 +17,7 @@ Quy tac bat bien:
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import json
 import re
 import uuid
@@ -268,6 +269,15 @@ def build_agent_tools(
             return f"Nguoi dung da tu choi lenh {tool_name} - khong ghi gi."
         write_args = dict(call_args)
         write_args["dry_run"] = False
+        # Idempotency: confirm_id tu resume (da duoc service khop voi pending
+        # trong checkpoint) la khoa dedupe phia MCP - replay cung key tra lai
+        # ket qua cu, khong ghi lan hai. Fallback deterministic neu thieu.
+        idem_key = str(resume.get("confirm_id") or "")
+        if not idem_key:
+            idem_key = hashlib.sha256(
+                f"{tool_name}|{json.dumps(call_args, sort_keys=True, default=str)}".encode()
+            ).hexdigest()[:32]
+        write_args["idempotency_key"] = idem_key
         real = _call(tool_name, write_args)
         recorder.record_call(
             tool_name, write_args, bool(real.get("ok")), (real.get("error") or {}).get("code")

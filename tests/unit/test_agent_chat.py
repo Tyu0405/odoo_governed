@@ -420,6 +420,156 @@ def test_no_write_path_without_confirmation(settings, pf_kernel, pf_backend, aud
 
 
 # =====================================================================
+# Nhieu lenh ghi song song: serialize 1-lenh/lan + idempotency key
+# =====================================================================
+
+
+def _tx_tool_calls(amounts: list[float]) -> list[dict]:
+    return [
+        {
+            "name": "pf_add_transaction",
+            "args": {
+                "tx_type": "expense",
+                "amount": a,
+                "wallet_id": 1,
+                "category_id": 10,
+            },
+            "id": f"w{i}",
+            "type": "tool_call",
+        }
+        for i, a in enumerate(amounts)
+    ]
+
+
+def _tx_call_args(amount: float) -> dict:
+    return {
+        "tx_type": "expense",
+        "amount": amount,
+        "wallet_id": 1,
+        "category_id": 10,
+    }
+
+
+def test_three_writes_serialized_exactly_once(settings, pf_kernel, pf_backend, audit_store):
+    """AIMessage co 3 lenh ghi: node chi xu ly 1 lenh/lan (con lai bi chan).
+    Approve lan luot -> moi lenh ghi DUNG 1 LAN tren backend."""
+    queue = iter(
+        [
+            AIMessage(content="", tool_calls=_tx_tool_calls([10.0, 20.0, 30.0])),
+            _tc("pf_add_transaction", _tx_call_args(20.0), tid="w2b"),
+            _tc("pf_add_transaction", _tx_call_args(30.0), tid="w3b"),
+            AIMessage(content="Da ghi xong 3 giao dich"),
+        ]
+    )
+    svc = _service(
+        settings,
+        pf_kernel,
+        audit_store,
+        model_factory=lambda k, m: FakeLedgerChatModel(messages=queue),
+    )
+    r = svc.chat(_sess_a(), "ghi 3 giao dich 10 20 30")
+    assert r.kind == "confirm"
+    assert r.pending["tool"] == "pf_add_transaction"
+
+    r = svc.confirm(_sess_a(), "approve", confirm_id=r.pending["confirm_id"])
+    assert r.kind == "confirm"  # LLM de xuat lai lenh 2
+    txs_a = pf_backend.rows("pf.transaction", UID_A)
+    assert [t["amount"] for t in txs_a].count(10.0) == 1  # lenh 1: DUNG 1 lan
+    assert not any(t["amount"] == 20.0 for t in txs_a)  # lenh 2 bi chan -> chua ghi
+
+    r = svc.confirm(_sess_a(), "approve", confirm_id=r.pending["confirm_id"])
+    assert r.kind == "confirm"  # LLM de xuat lai lenh 3
+    txs_a = pf_backend.rows("pf.transaction", UID_A)
+    assert [t["amount"] for t in txs_a].count(20.0) == 1
+    assert not any(t["amount"] == 30.0 for t in txs_a)
+
+    r = svc.confirm(_sess_a(), "approve", confirm_id=r.pending["confirm_id"])
+    assert r.kind == "answer"
+    txs_a = pf_backend.rows("pf.transaction", UID_A)
+    assert len(txs_a) == 4  # seed 1 + 3 giao dich moi
+    for amt in (10.0, 20.0, 30.0):
+        assert [t["amount"] for t in txs_a].count(amt) == 1
+
+
+def test_multi_write_mid_reject_keeps_others(settings, pf_kernel, pf_backend, audit_store):
+    """2 lenh ghi: approve lenh 1, reject lenh 2 -> chi lenh 1 ghi."""
+    queue = iter(
+        [
+            AIMessage(content="", tool_calls=_tx_tool_calls([10.0, 20.0])),
+            _tc("pf_add_transaction", _tx_call_args(20.0), tid="w2b"),
+            AIMessage(content="Chi ghi lenh dau"),
+        ]
+    )
+    svc = _service(
+        settings,
+        pf_kernel,
+        audit_store,
+        model_factory=lambda k, m: FakeLedgerChatModel(messages=queue),
+    )
+    r = svc.chat(_sess_a(), "ghi 10 va 20")
+    r = svc.confirm(_sess_a(), "approve", confirm_id=r.pending["confirm_id"])
+    assert r.kind == "confirm"
+    r = svc.confirm(_sess_a(), "reject", confirm_id=r.pending["confirm_id"])
+    assert r.kind == "answer"
+    txs_a = pf_backend.rows("pf.transaction", UID_A)
+    assert [t["amount"] for t in txs_a].count(10.0) == 1
+    assert not any(t["amount"] == 20.0 for t in txs_a)
+
+
+def test_idempotency_key_dedupes_at_kernel(settings, pf_kernel, pf_backend):
+    """Replay cung idempotency_key tren MCP: server tra ket qua cu, khong ghi 2 lan."""
+    args = {**_tx_call_args(42.0), "idempotency_key": "dup-key-0001"}
+    r1 = pf_kernel.invoke(api_key=KEY_PF_A, tool_name="pf_add_transaction", args=args)
+    r2 = pf_kernel.invoke(api_key=KEY_PF_A, tool_name="pf_add_transaction", args=args)
+    assert r1["ok"] and r2["ok"]
+    assert r2["data"].get("idempotent_replay") is True
+    txs = [t for t in pf_backend.rows("pf.transaction", UID_A) if t["amount"] == 42.0]
+    assert len(txs) == 1
+    # user B cung key: scope khac -> khong bi an ket qua cua A
+    r3 = pf_kernel.invoke(
+        api_key=KEY_PF_B,
+        tool_name="pf_add_transaction",
+        args={**_tx_call_args(42.0), "wallet_id": 2, "category_id": 20, "idempotency_key": "dup-key-0001"},
+    )
+    assert r3["ok"] and not r3["data"].get("idempotent_replay")
+    txs_b = [t for t in pf_backend.rows("pf.transaction", UID_B) if t["amount"] == 42.0]
+    assert len(txs_b) == 1
+
+
+def test_confirm_id_mismatch_rejected(settings, pf_kernel, pf_backend, audit_store):
+    """confirm_id khong khop pending -> tu choi, khong ghi; dung id -> ghi."""
+    queue = iter(
+        [
+            _tc("pf_add_transaction", _tx_call_args(11.0)),
+            AIMessage(content="xong"),
+        ]
+    )
+    svc = _service(
+        settings,
+        pf_kernel,
+        audit_store,
+        model_factory=lambda k, m: FakeLedgerChatModel(messages=queue),
+    )
+    r = svc.chat(_sess_a(), "ghi 11")
+    assert r.kind == "confirm"
+    cid = r.pending["confirm_id"]
+    r_bad = svc.confirm(_sess_a(), "approve", confirm_id="id-khac")
+    assert r_bad.kind == "error"
+    assert "khong khop" in r_bad.text
+    assert len(pf_backend.rows("pf.transaction", UID_A)) == 1  # seed only
+    # Resume lap lai sau mismatch van cho phep confirm dung id
+    r_ok = svc.confirm(_sess_a(), "approve", confirm_id=cid)
+    assert r_ok.kind == "answer"
+    txs = [t for t in pf_backend.rows("pf.transaction", UID_A) if t["amount"] == 11.0]
+    assert len(txs) == 1
+    # Confirm lai lan nua -> khong con pending, khong ghi trung
+    r_again = svc.confirm(_sess_a(), "approve", confirm_id=cid)
+    assert r_again.kind == "error"
+    txs = [t for t in pf_backend.rows("pf.transaction", UID_A) if t["amount"] == 11.0]
+    assert len(txs) == 1
+
+
+# =====================================================================
 # Isolation: user A khong thay thread/RAG cua user B
 # =====================================================================
 
@@ -873,11 +1023,32 @@ def test_chat_http_confirm_via_api(
         json={"message": "ghi 10"},
         headers={"x-ogov-chat-csrf": csrf},
     )
+    pending = r.json()["data"]["pending"]
     assert r.json()["data"]["kind"] == "confirm"
+    cid = pending["confirm_id"]
     assert len(pf_backend.rows("pf.transaction")) == 2
+
+    # Thieu confirm_id -> 400; confirm_id lech -> tu choi, khong ghi
+    assert (
+        client.post(
+            "/chat/api/confirm",
+            json={"decision": "approve"},
+            headers={"x-ogov-chat-csrf": csrf},
+        ).status_code
+        == 400
+    )
+    r_bad = client.post(
+        "/chat/api/confirm",
+        json={"decision": "approve", "confirm_id": "sai-id"},
+        headers={"x-ogov-chat-csrf": csrf},
+    )
+    assert r_bad.status_code == 200
+    assert r_bad.json()["data"]["kind"] == "error"
+    assert len(pf_backend.rows("pf.transaction")) == 2
+
     r2 = client.post(
         "/chat/api/confirm",
-        json={"decision": "approve"},
+        json={"decision": "approve", "confirm_id": cid},
         headers={"x-ogov-chat-csrf": csrf},
     )
     assert r2.status_code == 200

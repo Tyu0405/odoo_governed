@@ -1039,3 +1039,28 @@ class PostgresChatSessionStore:
         with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
             cur.execute("DELETE FROM chat_sessions WHERE expires_at <= %s", (now,))
             return int(cur.rowcount)
+
+
+class PostgresPfIdempotencyStore:
+    """Store `pf_write_idempotency` (migration 0006) - dedupe lenh ghi pf_*."""
+
+    def __init__(self, conninfo: str) -> None:
+        self._conninfo = conninfo
+
+    def get(self, env: str, scope: str, tool_name: str, key: str) -> Any:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT result FROM pf_write_idempotency "
+                "WHERE env = %s AND scope = %s AND tool_name = %s AND idem_key = %s",
+                (env, scope, tool_name, key),
+            )
+            r = cur.fetchone()
+        return dict(r[0]) if r else None
+
+    def put(self, env: str, scope: str, tool_name: str, key: str, result: Any) -> None:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO pf_write_idempotency (env, scope, tool_name, idem_key, result) "
+                "VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                (env, scope, tool_name, key, json.dumps(result, default=str)),
+            )

@@ -64,6 +64,7 @@ class Handlers:
         rag: RagService | None = None,
         policy: PolicyEngine | None = None,
         pf_resolver: PfCredentialResolver | None = None,
+        pf_idem_store: Any = None,
     ) -> None:
         self._s = settings
         self._odoo = adapter
@@ -76,6 +77,11 @@ class Handlers:
         self._rag = rag
         self._policy = policy
         self._pf_resolver = pf_resolver
+        if pf_idem_store is None:
+            from odoo_governed.server.idempotency import InMemoryPfWriteIdempotencyStore
+
+            pf_idem_store = InMemoryPfWriteIdempotencyStore()
+        self._pf_idem = pf_idem_store
 
     def set_extractor(self, extractor: Extractor) -> None:
         """Doi extractor luc runtime (Admin Console cap nhat egress config)."""
@@ -931,16 +937,36 @@ class Handlers:
         if args.get("dry_run"):
             return HandlerResult(data={"dry_run": True, "payload": payload})
 
+        ikey = args.get("idempotency_key")
+        scope = ctx.key_id or f"uid:{session.odoo_uid}"
+        if ikey:
+            cached = self._pf_idem.get(ctx.env, scope, "pf_add_transaction", str(ikey))
+            if cached is not None:
+                # Replay (LangGraph node resume / client retry): tra ket qua
+                # cu - KHONG ghi lai (quick_add_transaction khong idempotent).
+                return HandlerResult(data={**cached, "idempotent_replay": True})
         result = client.quick_add_transaction(payload)
-        return HandlerResult(data={"state": result}, odoo_model="pf.transaction")
+        data = {"state": result}
+        if ikey:
+            self._pf_idem.put(ctx.env, scope, "pf_add_transaction", str(ikey), data)
+        return HandlerResult(data=data, odoo_model="pf.transaction")
 
     def pf_set_budget(self, ctx: CallerContext, args: dict[str, Any]) -> HandlerResult:
         session = self._pf_session(ctx)
         limit = float(args["limit_amount"])
         if args.get("dry_run"):
             return HandlerResult(data={"dry_run": True, "limit_amount": limit})
+        ikey = args.get("idempotency_key")
+        scope = ctx.key_id or f"uid:{session.odoo_uid}"
+        if ikey:
+            cached = self._pf_idem.get(ctx.env, scope, "pf_set_budget", str(ikey))
+            if cached is not None:
+                return HandlerResult(data={**cached, "idempotent_replay": True})
         result = self._pf_client(session).quick_set_monthly_budget(limit)
-        return HandlerResult(data={"state": result, "limit_amount": limit}, odoo_model="pf.transaction")
+        data = {"state": result, "limit_amount": limit}
+        if ikey:
+            self._pf_idem.put(ctx.env, scope, "pf_set_budget", str(ikey), data)
+        return HandlerResult(data=data, odoo_model="pf.transaction")
 
     def as_dict(self) -> dict[str, Handler]:
         """Map ten tool -> handler tuong ung."""
