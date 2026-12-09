@@ -1,24 +1,31 @@
 """Dien tap kich ban demo 10 phut (TC-FUNC-03, BRD muc 6.4).
 
-5 phan doan:
+6 phan doan:
 1. bill       - hoa don sach -> draft; hoa don lech -> AMOUNT_MISMATCH; trung -> DUPLICATE_DETECTED
 2. rfq        - RFQ khop SKU -> lead + quotation draft; SKU la -> PRODUCT_UNMATCHED
 3. rag_rbac   - role sales hoi duoc (citations) nhung khong thay du lieu finance
 4. injection  - chung tu chua lenh an -> INJECTION_SUSPECTED, van chi la draft
 5. killswitch - GLOBAL_READ_ONLY chan tier1, tier0 van doc; moi loi goi co audit
+6. admin      - Admin Console: login+CSRF, overview env, kill switch qua UI,
+                scoped key tao/thu hoi, audit view+export, test-zdr, reset <60s
 
 Cung mot ham `run_rehearsal` chay duoc o 2 che do:
-- CI/test: `call` goi thang GovernedKernel voi FakeExtractor/FakeOdooTransport.
-- Live: `call` goi MCP streamable-http endpoint (`odoo-gov demo rehearse`).
+- CI/test: `call` goi thang GovernedKernel voi FakeExtractor/FakeOdooTransport;
+  `admin` goi app qua Starlette TestClient.
+- Live: `call` goi MCP streamable-http endpoint (`odoo-gov demo rehearse`);
+  `admin` goi /admin/api/* qua httpx tren cung base URL.
 """
 
 from __future__ import annotations
 
 import base64
+import json
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 from odoo_governed.extract.extractor import compute_idempotency_key
 
@@ -30,6 +37,8 @@ DOC_DIR = REPO_ROOT / "sandbox" / "seed_data" / "documents"
 CallFn = Callable[[str, str, dict], dict]
 SetFlagFn = Callable[[str, bool], None]
 AuditCountFn = Callable[[], int]
+
+_MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
 @dataclass
@@ -48,6 +57,47 @@ class SegmentResult:
         return cond
 
 
+@dataclass
+class AdminResp:
+    """Response toi gian cho /admin/api/* (giong httpx.Response)."""
+
+    status: int
+    headers: dict[str, str]
+    body: bytes
+
+    def json(self) -> dict[str, Any]:
+        try:
+            obj = json.loads(self.body)
+        except ValueError:
+            return {}
+        return obj if isinstance(obj, dict) else {}
+
+
+class AdminSession:
+    """Client /admin/* cho dien tap: giu session cookie trong cookie jar cua
+    `http` (httpx.Client hoac Starlette TestClient) va tu gan CSRF token
+    (lay tu login response) vao moi request doi trang thai."""
+
+    def __init__(self, http: Any, admin_key: str) -> None:
+        self._http = http
+        self._key = admin_key
+        self.csrf = ""
+
+    def login(self) -> AdminResp:
+        return self.request("POST", "/admin/api/login", {"api_key": self._key})
+
+    def request(
+        self, method: str, path: str, body: dict[str, Any] | None = None, *, csrf: bool = True
+    ) -> AdminResp:
+        headers: dict[str, str] = {}
+        if csrf and self.csrf and method.upper() in _MUTATING_METHODS:
+            headers["x-ogov-csrf"] = self.csrf
+        r = self._http.request(method, path, json=body, headers=headers)
+        if path == "/admin/api/login" and r.status_code == 200:
+            self.csrf = str(r.json().get("csrf") or "")
+        return AdminResp(r.status_code, dict(r.headers), r.content)
+
+
 def _read_b64(doc_dir: Path, fname: str) -> str:
     return base64.b64encode((doc_dir / fname).read_bytes()).decode()
 
@@ -62,10 +112,12 @@ def run_rehearsal(
     env: str = "sandbox",
     set_flag: SetFlagFn | None = None,
     audit_count: AuditCountFn | None = None,
+    admin: AdminSession | None = None,
     flag_settle_s: float = 0.0,
+    reset_max_s: float = 60.0,
     doc_dir: Path = DOC_DIR,
 ) -> list[SegmentResult]:
-    """Chay 5 phan doan demo; tra ket qua tung phan doan (khong raise)."""
+    """Chay 6 phan doan demo; tra ket qua tung phan doan (khong raise)."""
     results: list[SegmentResult] = []
 
     # ---------- 1. Vendor Bill ----------
@@ -202,36 +254,139 @@ def run_rehearsal(
     if set_flag is None or audit_count is None:
         seg.ok = False
         seg.detail = "thieu set_flag/audit_count (can DATABASE_URL tren live)"
+    else:
+        before = audit_count()
+        set_flag("GLOBAL_READ_ONLY", True)
+        try:
+            if flag_settle_s > 0:
+                time.sleep(flag_settle_s)
+            r = call(
+                "finance",
+                "create_draft_vendor_bill",
+                {
+                    "idempotency_key": f"rehearsal-ks-{int(time.time())}",
+                    "partner_id": 101,
+                    "invoice_ref": f"KS-DEMO-{int(time.time())}",
+                    "invoice_date": "2026-12-09",
+                    "currency": "VND",
+                    "lines": [{"description": "demo", "quantity": 1, "unit_price": 1}],
+                },
+            )
+            seg.check(
+                r.get("ok") is False and r.get("error", {}).get("code") == "KILL_SWITCH_ACTIVE",
+                "tier1 bi chan khi GLOBAL_READ_ONLY",
+            )
+            r = call("finance", "search_products", {"query": "SKU-102", "limit": 5})
+            seg.check(r.get("ok") is True, "tier0 van doc duoc")
+        finally:
+            set_flag("GLOBAL_READ_ONLY", False)
+            if flag_settle_s > 0:
+                time.sleep(flag_settle_s)
+        seg.check(audit_count() > before, "audit_logs ghi nhan loi goi")
+    results.append(seg)
+
+    # ---------- 6. Admin Console ----------
+    seg = SegmentResult("admin", True, "Admin Console (/admin/*)")
+    if admin is None:
+        seg.ok = False
+        seg.detail = "thieu admin client (can ADMIN_API_KEY tren live)"
         results.append(seg)
         return results
-    before = audit_count()
-    set_flag("GLOBAL_READ_ONLY", True)
-    try:
-        if flag_settle_s > 0:
-            time.sleep(flag_settle_s)
-        r = call(
-            "finance",
-            "create_draft_vendor_bill",
-            {
-                "idempotency_key": f"rehearsal-ks-{int(time.time())}",
-                "partner_id": 101,
-                "invoice_ref": f"KS-DEMO-{int(time.time())}",
-                "invoice_date": "2026-12-09",
-                "currency": "VND",
-                "lines": [{"description": "demo", "quantity": 1, "unit_price": 1}],
-            },
-        )
-        seg.check(
-            r.get("ok") is False and r.get("error", {}).get("code") == "KILL_SWITCH_ACTIVE",
-            "tier1 bi chan khi GLOBAL_READ_ONLY",
-        )
-        r = call("finance", "search_products", {"query": "SKU-102", "limit": 5})
-        seg.check(r.get("ok") is True, "tier0 van doc duoc")
-    finally:
-        set_flag("GLOBAL_READ_ONLY", False)
-        if flag_settle_s > 0:
-            time.sleep(flag_settle_s)
-    seg.check(audit_count() > before, "audit_logs ghi nhan loi goi")
+
+    resp = admin.login()
+    if not seg.check(resp.status == 200 and bool(resp.json().get("csrf")), "login + CSRF token"):
+        results.append(seg)
+        return results
+
+    resp = admin.request("GET", "/admin/api/overview")
+    seg.check(
+        resp.status == 200 and resp.json().get("data", {}).get("env") == env,
+        f"overview bao env={env}",
+    )
+
+    ks_body = {
+        "flag_key": "GLOBAL_READ_ONLY",
+        "is_enabled": True,
+        "reason": "demo rehearsal incident",
+    }
+    resp = admin.request("POST", "/admin/api/killswitch", ks_body, csrf=False)
+    seg.check(resp.status == 403, "mutating thieu CSRF -> 403")
+    resp = admin.request("POST", "/admin/api/killswitch", ks_body)
+    seg.check(resp.status == 200, "bat GLOBAL_READ_ONLY qua UI (co reason)")
+    if flag_settle_s > 0:
+        time.sleep(flag_settle_s)
+    r = call(
+        "finance",
+        "create_draft_vendor_bill",
+        {
+            "idempotency_key": f"rehearsal-admin-ks-{int(time.time())}",
+            "partner_id": 101,
+            "invoice_ref": f"KS-ADMIN-{int(time.time())}",
+            "invoice_date": "2026-12-09",
+            "currency": "VND",
+            "lines": [{"description": "demo", "quantity": 1, "unit_price": 1}],
+        },
+    )
+    seg.check(
+        r.get("ok") is False and r.get("error", {}).get("code") == "KILL_SWITCH_ACTIVE",
+        "draft bi chan khi READ_ONLY bat tu UI",
+    )
+    r = call("finance", "search_products", {"query": "SKU-102", "limit": 5})
+    seg.check(r.get("ok") is True, "tra cuu van chay khi READ_ONLY")
+    resp = admin.request("POST", "/admin/api/killswitch", {**ks_body, "is_enabled": False})
+    seg.check(resp.status == 200, "tat lai GLOBAL_READ_ONLY")
+    if flag_settle_s > 0:
+        time.sleep(flag_settle_s)
+
+    resp = admin.request(
+        "POST",
+        "/admin/api/keys",
+        {"caller_id": "demo-rehearse-admin", "caller_role": "sales"},
+    )
+    seg.check(
+        resp.status == 201 and bool(resp.json().get("data", {}).get("plaintext_key")),
+        "tao scoped key: plaintext hien 1 lan",
+    )
+    key_id = str(resp.json().get("data", {}).get("key_id") or "")
+    resp = admin.request("GET", "/admin/api/keys")
+    listed = [k for k in resp.json().get("data", {}).get("keys", []) if k.get("key_id") == key_id]
+    seg.check(
+        resp.status == 200 and len(listed) == 1 and "plaintext_key" not in json.dumps(listed[0]),
+        "key liet ke chi co SHA-256",
+    )
+    resp = admin.request("POST", f"/admin/api/keys/{key_id}/revoke", {"reason": "demo xong"})
+    seg.check(
+        resp.status == 200 and resp.json().get("data", {}).get("is_active") is False,
+        "thu hoi scoped key",
+    )
+
+    resp = admin.request("GET", "/admin/api/audit-logs?tool_name=killswitch_update&decision=ALLOW")
+    seg.check(
+        resp.status == 200 and resp.json().get("data", {}).get("total", 0) >= 1,
+        "audit log loc theo tool+decision",
+    )
+    now = datetime.now(UTC)
+    resp = admin.request(
+        "POST",
+        "/admin/api/audit-logs/export",
+        {"from": (now - timedelta(hours=24)).isoformat(), "to": now.isoformat()},
+    )
+    seg.check(
+        resp.status == 200 and "gzip" in resp.headers.get("content-type", ""),
+        "audit export tra gzip",
+    )
+
+    resp = admin.request("POST", "/admin/api/egress-config/test-zdr", {})
+    seg.check(
+        resp.status == 200 and resp.json().get("data", {}).get("ok") is False,
+        "test-zdr bi chan tren sandbox (local_only)",
+    )
+
+    t0 = time.monotonic()
+    resp = admin.request("POST", "/admin/api/sandbox/reset", {})
+    elapsed = time.monotonic() - t0
+    seg.check(resp.status == 200, "sandbox reset thanh cong")
+    seg.check(elapsed < reset_max_s, f"reset {elapsed:.1f}s < {reset_max_s:.0f}s")
     results.append(seg)
 
     return results

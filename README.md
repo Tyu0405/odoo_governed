@@ -238,14 +238,19 @@ Nếu egress policy nghiêm ngặt tuyệt đối (kể cả tải model), dùng
 
 ## Demo 10 phút
 
-Kịch bản 5 phân đoạn (Vendor Bill → Lead/Quotation → RAG+RBAC → injection →
-kill switch + audit) diễn tập tự động trên sandbox đang chạy — chi tiết từng
-bước trình diễn tay ở `sandbox/DEMO_10MIN.md`:
+Kịch bản 6 phân đoạn (Vendor Bill → Lead/Quotation → RAG+RBAC → injection →
+kill switch + audit → Admin Console) diễn tập tự động trên sandbox đang chạy —
+chi tiết từng bước trình diễn tay ở `sandbox/DEMO_10MIN.md`:
 
 ```bash
 APP_ENV=sandbox DATABASE_URL=postgresql://odoo_gov:sandbox_only_change_me@127.0.0.1:5432/odoo_gov_sandbox \
+    ADMIN_API_KEY=<key trong .env.sandbox> \
     uv run odoo-gov demo rehearse      # in PASS/FAIL từng phân đoạn
 ```
+
+Phân đoạn Admin Console gọi `/admin/api/*` (login, kill switch qua UI,
+scoped keys, audit view/export, test-zdr, sandbox reset <60s) — cần
+`ADMIN_API_KEY`; thiếu key thì chỉ phân đoạn này FAIL.
 
 Bản in-memory chạy được trên CI (không cần Odoo thật):
 

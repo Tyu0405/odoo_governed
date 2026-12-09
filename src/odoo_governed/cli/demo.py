@@ -335,15 +335,16 @@ def demo_reset(settings: Settings, *, odoo_env: str | None) -> int:
 
 
 def demo_rehearse(settings: Settings) -> int:
-    """`odoo-gov demo rehearse`: dien tap 5 phan doan demo tren MCP sandbox.
+    """`odoo-gov demo rehearse`: dien tap 6 phan doan demo tren MCP sandbox.
 
-    Goi tool qua streamable-http endpoint that (mcp_probe). Can MCP server
-    sandbox dang chay + DATABASE_URL (de tao caller key tam + dieu khien
-    kill switch + kiem audit). Caller key role finance/sales tao tam trong
-    api_keys (caller_id demo-rehearse-*), hoac lay tu env
+    Goi tool qua streamable-http endpoint that (mcp_probe) + /admin/api/*
+    qua AdminSession (can ADMIN_API_KEY). Can MCP server sandbox dang chay +
+    DATABASE_URL (de tao caller key tam + dieu khien kill switch + kiem
+    audit). Caller key role finance/sales tao tam trong api_keys
+    (caller_id demo-rehearse-*), hoac lay tu env
     DEMO_MCP_FINANCE_KEY / DEMO_MCP_SALES_KEY.
     """
-    from odoo_governed.demo.rehearsal import run_rehearsal
+    from odoo_governed.demo.rehearsal import AdminSession, run_rehearsal
 
     ok, reason = demo_seed_allowed(settings.app_env, "sandbox", settings.prod_lock)
     if not ok:
@@ -392,13 +393,26 @@ def demo_rehearse(settings: Settings) -> int:
 
         audit_count = _audit_count
 
-    results = run_rehearsal(
-        call,
-        env=settings.app_env,
-        set_flag=set_flag,
-        audit_count=audit_count,
-        flag_settle_s=settings.kill_switch_cache_ttl + 0.5,
-    )
+    # Phan doan Admin Console: cung base URL, login bang ADMIN_API_KEY.
+    # Timeout rong vi sandbox/reset chay dong bo trong request handler.
+    admin_http: httpx.Client | None = None
+    admin: AdminSession | None = None
+    if settings.admin_api_key and not settings.admin_api_key.startswith("CHANGE_ME"):
+        admin_http = httpx.Client(base_url=mcp_url, timeout=120.0)
+        admin = AdminSession(admin_http, settings.admin_api_key)
+
+    try:
+        results = run_rehearsal(
+            call,
+            env=settings.app_env,
+            set_flag=set_flag,
+            audit_count=audit_count,
+            admin=admin,
+            flag_settle_s=settings.kill_switch_cache_ttl + 0.5,
+        )
+    finally:
+        if admin_http is not None:
+            admin_http.close()
     all_ok = True
     for seg in results:
         mark = "OK " if seg.ok else "FAIL"
