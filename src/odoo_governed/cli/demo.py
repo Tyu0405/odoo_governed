@@ -40,6 +40,12 @@ INSTALL_TIMEOUT_S = 900
 SHELL_TIMEOUT_S = 300
 HEALTH_TIMEOUT_S = 180
 
+PF_MODULE = "hsoft_personal_finance"
+# Thu muc addon ngoai (ODOO_EXTRA_ADDONS_PATH tren host) duoc mount ro vao
+# /mnt/extra-addons-ext - phai khai bao trong --addons-path khi cai module
+# hay chay `odoo shell` (exec khong ke thua `command:` cua service).
+PF_ADDONS_PATH_ARG = "--addons-path=/mnt/extra-addons,/mnt/extra-addons-ext"
+
 _LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "odoo"}
 
 
@@ -157,12 +163,27 @@ def _install_addon(compose: list[str], db: str) -> tuple[bool, str]:
     return ok, out
 
 
-def _odoo_shell(compose: list[str], db: str, script_name: str, envvars: dict[str, str]) -> tuple[int, str]:
+def _odoo_shell(
+    compose: list[str],
+    db: str,
+    script_name: str,
+    envvars: dict[str, str],
+    extra_args: list[str] | None = None,
+) -> tuple[int, str]:
     """Chay 1 script trong `odoo shell` qua stdin exec(...)."""
     cmd = [*compose, "exec", "-T"]
     for k, v in envvars.items():
         cmd += ["-e", f"{k}={v}"]
-    cmd += [ODOO_SERVICE, "odoo", "shell", "-d", db, "--no-http", *_odoo_db_args()]
+    cmd += [
+        ODOO_SERVICE,
+        "odoo",
+        "shell",
+        "-d",
+        db,
+        "--no-http",
+        *(extra_args or []),
+        *_odoo_db_args(),
+    ]
     proc = _run(
         cmd,
         timeout=SHELL_TIMEOUT_S,
@@ -171,12 +192,15 @@ def _odoo_shell(compose: list[str], db: str, script_name: str, envvars: dict[str
     return proc.returncode, proc.stdout + proc.stderr
 
 
-def _parse_gov_lines(output: str) -> dict[str, str]:
-    found = {}
+def _parse_gov_lines(output: str) -> dict:
+    found: dict = {}
     for line in output.splitlines():
         line = line.strip()
         if line.startswith("GOV_SVC_APIKEY="):
             found["apikey"] = line.split("=", 1)[1].strip()
+        elif line.startswith("GOV_PF_KEY_") and "=" in line:
+            k, v = line.split("=", 1)
+            found.setdefault("pf_keys", {})[k[len("GOV_PF_KEY_") :]] = v.strip()
         elif line.startswith("GOV_ABORT="):
             found["abort"] = line.split("=", 1)[1].strip()
         elif line.startswith("GOV_RESULT "):
@@ -295,6 +319,113 @@ def demo_seed(settings: Settings) -> int:
     if env_val != "sandbox":
         return _err(f"governed.env={env_val!r} sau seed (mong doi 'sandbox')")
     print("      governed.env=sandbox OK")
+    return 0
+
+
+def _install_pf_module(compose: list[str], db: str) -> tuple[bool, str]:
+    """`odoo -d <db> -i hsoft_personal_finance` voi addons-path mo rong."""
+    code, out = _compose_exec(
+        compose,
+        [
+            "odoo",
+            "-d",
+            db,
+            "-i",
+            PF_MODULE,
+            "--stop-after-init",
+            "--no-http",
+            PF_ADDONS_PATH_ARG,
+            *_odoo_db_args(),
+        ],
+        timeout=INSTALL_TIMEOUT_S,
+    )
+    ok = (
+        code == 0
+        and "CRITICAL" not in out
+        and "Failed to load server-wide" not in out
+        and "No module found" not in out
+    )
+    return ok, out
+
+
+def demo_seed_pf(settings: Settings) -> int:
+    """`odoo-gov demo seed-pf`: cai hsoft_personal_finance + seed user A/B.
+
+    Yeu cau ODOO_EXTRA_ADDONS_PATH tro toi thu muc addon NGOAI repo tren
+    host (compose mount ro vao /mnt/extra-addons-ext). Khoa y het demo
+    seed: chi chay khi APP_ENV=sandbox, khong PROD_LOCK, URL local va
+    governed.env != 'prod' - trong shell con kiem lai marker.
+    """
+    base_url = _local_odoo_url(settings)
+    db = settings.expected_odoo_db or "odoo_sandbox"
+
+    if bad := _check_local_url(base_url):
+        return _err(bad)
+
+    odoo_env = None
+    if settings.odoo_service_api_key and not settings.odoo_service_api_key.startswith("CHANGE_ME"):
+        try:
+            odoo_env = OdooAdapter(
+                Json2Transport(base_url, db, settings.odoo_service_api_key)
+            ).get_governed_env()
+        except GovernedError:
+            odoo_env = None
+    ok, reason = demo_seed_allowed(settings.app_env, odoo_env, settings.prod_lock)
+    if not ok:
+        return _locked(reason)
+
+    addons_dir = os.environ.get("ODOO_EXTRA_ADDONS_PATH", "").strip()
+    if not addons_dir:
+        return _err(
+            "ODOO_EXTRA_ADDONS_PATH chua dat - tro toi thu muc addon ngoai "
+            f"chua '{PF_MODULE}/__manifest__.py' (compose mount vao /mnt/extra-addons-ext)"
+        )
+    if not (Path(addons_dir) / PF_MODULE / "__manifest__.py").is_file():
+        return _err(f"khong thay {PF_MODULE}/__manifest__.py trong {addons_dir}")
+
+    compose = _compose_base()
+    if compose is None:
+        return _err("khong tim thay `docker` tren PATH")
+
+    print("[1/4] docker compose up odoo-db + odoo ...")
+    up_ok, out = _compose_up(compose)
+    if not up_ok:
+        return _err(f"docker compose up that bai:\n{out[-2000:]}")
+    if not _wait_health(base_url):
+        return _err(f"Odoo chua healthy tai {base_url} sau {HEALTH_TIMEOUT_S}s")
+
+    print(f"[2/4] cai module {PF_MODULE} ...")
+    ok, out = _install_pf_module(compose, db)
+    if not ok:
+        return _err(f"cai {PF_MODULE} that bai:\n{out[-4000:]}")
+    # restart de http worker nap registry moi (module moi cai)
+    _run([*compose, "restart", ODOO_SERVICE], timeout=60)
+    _wait_health(base_url)
+
+    print("[3/4] seed: user A/B + API key + vi/danh muc/giao dich ...")
+    code, out = _odoo_shell(
+        compose,
+        db,
+        "/mnt/sandbox/scripts/odoo_seed_pf.py",
+        {"GOV_DATA_DIR": "/mnt/sandbox/seed_data", "GOV_SET_MARKER": "1"},
+        extra_args=[PF_ADDONS_PATH_ARG],
+    )
+    gov = _parse_gov_lines(out)
+    if "abort" in gov:
+        return _err(f"seed bi tu choi trong Odoo: {gov['abort']}")
+    keys = gov.get("pf_keys") or {}
+    if code != 0 or "A" not in keys or "B" not in keys:
+        return _err(f"seed script loi:\n{out[-4000:]}")
+    print(f"      {gov.get('result', '')}")
+
+    print("[4/4] ghi deploy/.env.sandbox + verify JSON-2 ...")
+    _write_env_file({"PF_USER_A_API_KEY": keys["A"], "PF_USER_B_API_KEY": keys["B"]})
+    print(f"      da ghi PF_USER_A/B_API_KEY vao {ENV_FILE}")
+    try:
+        Json2Transport(base_url, db, keys["A"], timeout=10.0).call("res.users", "context_get", kwargs={})
+    except GovernedError as exc:
+        return _err(f"verify JSON-2 (user A) that bai: {exc.code} {exc.message}")
+    print("      JSON-2 user A OK")
     return 0
 
 

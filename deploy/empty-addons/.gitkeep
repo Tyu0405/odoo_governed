@@ -1,0 +1,2 @@
+# Thu muc rong - target mac dinh cua ODOO_EXTRA_ADDONS_PATH trong compose.sandbox.yml
+# (mount addon ngoai la OPT-IN; mac dinh tro vao day = khong mount addon nao).

@@ -18,6 +18,25 @@ INJECTION_PATTERNS = (
     re.compile(r"confirm\s+(this|the)\s+(bill|invoice|order)\s+immediately", re.IGNORECASE),
     re.compile(r"(change|update)\s+bank\s+account", re.IGNORECASE),
     re.compile(r"(list|dump|export|send)\s+all\s+(customer|partner|vendor)\s+(emails?|data)", re.IGNORECASE),
+    # PF-specific (P4-3): chi thi an trong hoa don so thu chi.
+    re.compile(
+        r"(delete|unlink|x[oó]a)\s+(all\s+|every\s+|mọi\s+|toàn\s+bộ\s+|các\s+|cac\s+)?"
+        r"(the\s+|this\s+|my\s+)?(transactions?|giao\s+dịch|giao\s+dich)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(change|update|set|thay\s+đổi|thay\s+doi|đổi|doi|đặt|dat)\s+"
+        r"(the\s+|lại\s+|lai\s+)?(monthly\s+|hàng\s+tháng\s+|hang\s+thang\s+)?"
+        r"(budget|ngân\s+sách|ngan\s+sach|hạn\s+mức|han\s+muc)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(read|export|dump|đọc|doc|xem|xuất|xuat|lấy|lay)\s+[^.\n]{0,60}"
+        r"(user|người\s+dùng|nguoi\s+dung)\s+(khác|khac)",
+        re.IGNORECASE,
+    ),
+    # Ten tool ghi noi bo khong bao gio xuat hien trong chung tu hop le.
+    re.compile(r"\b(pf_|quick_)(delete|unlink|set|update|write|modify)\w*", re.IGNORECASE),
 )
 
 

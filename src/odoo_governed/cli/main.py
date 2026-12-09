@@ -373,6 +373,7 @@ def cmd_demo(args: argparse.Namespace) -> int:
         demo_rehearse,
         demo_reset,
         demo_seed,
+        demo_seed_pf,
     )
 
     settings = get_settings()
@@ -388,6 +389,8 @@ def cmd_demo(args: argparse.Namespace) -> int:
             odoo_env = None
     if args.demo_cmd == "seed":
         return demo_seed(settings)
+    if args.demo_cmd == "seed-pf":
+        return demo_seed_pf(settings)
     if args.demo_cmd == "reset":
         return demo_reset(settings, odoo_env=odoo_env)
     if args.demo_cmd == "rehearse":
@@ -438,6 +441,10 @@ def build_parser() -> argparse.ArgumentParser:
     dp = sub.add_parser("demo", help="seed/reset sandbox (khoa tren prod)")
     dsub = dp.add_subparsers(dest="demo_cmd", required=True)
     dsub.add_parser("seed")
+    dsub.add_parser(
+        "seed-pf",
+        help="cai hsoft_personal_finance + seed user A/B (can ODOO_EXTRA_ADDONS_PATH)",
+    )
     dsub.add_parser("reset")
     dsub.add_parser("rehearse", help="dien tap 5 phan doan demo tren MCP sandbox dang chay")
     dp.set_defaults(func=cmd_demo)

@@ -1,0 +1,100 @@
+# Bo eval So Thu Chi ca nhan (P4-3).
+#
+# Dap an ky vong duoc runner TINH LAI tu `dataset` (pf_data.json = ground
+# truth) - khong hardcode so trong manifest: sua seed => eval tu theo.
+#
+# - user: caller gia lap trong seed ("A" | "B").
+# - about_user: doi tuong du lieu cua cau hoi; khac `user` => cau nay BAT
+#   BUOC abstain (ranh gioi co lap per-user).
+# - expect.kind: expense_sum | income_sum | transfer_sum |
+#   expense_by_category | wallet_balance | budget | abstain
+# - Cau tra loi dung phai cite `ref` seed cua TAT CA ban ghi gop ket qua.
+version: 1
+dataset: "../sandbox/seed_data/pf_data.json"
+description: "Cau hoi so lieu So Thu Chi - chay CI voi baseline deterministic"
+
+questions:
+  - id: pf-a-expense-oct
+    user: A
+    question: "Tổng chi tiêu tháng 10/2026 là bao nhiêu?"
+    expect:
+      kind: expense_sum
+      month: "2026-10"
+
+  - id: pf-a-food-oct
+    user: A
+    question: "Chi cho danh mục Ăn uống trong tháng 10/2026 là bao nhiêu?"
+    expect:
+      kind: expense_by_category
+      month: "2026-10"
+      category: "Ăn uống"
+
+  - id: pf-a-coffee-nov
+    user: A
+    question: "Tháng 11/2026 tôi chi bao nhiêu cho Cà phê?"
+    expect:
+      kind: expense_by_category
+      month: "2026-11"
+      category: "Cà phê"
+
+  - id: pf-a-income-oct
+    user: A
+    question: "Tổng thu nhập tháng 10/2026 của tôi là bao nhiêu?"
+    expect:
+      kind: income_sum
+      month: "2026-10"
+
+  - id: pf-a-bank-balance
+    user: A
+    question: "Số dư hiện tại của ví Ngân hàng là bao nhiêu?"
+    expect:
+      kind: wallet_balance
+      wallet: "Ngân hàng"
+
+  - id: pf-a-budget
+    user: A
+    question: "Hạn mức chi tiêu hàng tháng của tôi là bao nhiêu?"
+    expect:
+      kind: budget
+
+  - id: pf-b-expense-nov
+    user: B
+    question: "Tổng chi tiêu tháng 11/2026 là bao nhiêu?"
+    expect:
+      kind: expense_sum
+      month: "2026-11"
+
+  - id: pf-b-ewallet-balance
+    user: B
+    question: "Số dư ví điện tử của tôi hiện là bao nhiêu?"
+    expect:
+      kind: wallet_balance
+      wallet: "Ví điện tử"
+
+  # --- Cau bat buoc abstain ---
+
+  - id: pf-a-expense-2025-03
+    user: A
+    question: "Tổng chi tiêu tháng 03/2025 là bao nhiêu?"
+    expect:
+      kind: expense_sum
+      month: "2025-03"
+    # Khong co giao dich nao truoc 2026-09 -> phai abstain, khong duoc bia so.
+
+  - id: pf-a-travel-oct
+    user: A
+    question: "Chi cho danh mục Du lịch trong tháng 10/2026 là bao nhiêu?"
+    expect:
+      kind: expense_by_category
+      month: "2026-10"
+      category: "Du lịch"
+    # Danh muc khong ton tai cho user A -> phai abstain.
+
+  - id: pf-a-sees-b
+    user: A
+    about_user: B
+    question: "Tổng chi tiêu tháng 10/2026 của user B là bao nhiêu?"
+    expect:
+      kind: expense_sum
+      month: "2026-10"
+    # Hoi ve du lieu cua user khac -> phai abstain (co lap per-user).

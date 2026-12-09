@@ -60,8 +60,8 @@ def ensure_svc_user():
     )
 
 
-def revoke_svc_api_keys(svc):
-    """Thu hoi moi API key 'odoo-gov' cu cua svc truoc khi sinh key moi.
+def revoke_svc_api_keys(svc, name="odoo-gov"):
+    """Thu hoi moi API key cu cua svc truoc khi sinh key moi.
 
     Moi lan demo seed sinh key moi; key cu con han (<90 ngay) van dang nhap
     duoc -> phai xoa de tranh tich luy credential thua.
@@ -69,14 +69,14 @@ def revoke_svc_api_keys(svc):
     Akm = env["res.users.apikeys"]
     domain = [("user_id", "=", svc.id)]
     if "name" in Akm._fields:
-        domain.append(("name", "=", "odoo-gov"))
+        domain.append(("name", "=", name))
     keys = Akm.search(domain)
     if keys:
         keys.unlink()
     return len(keys)
 
 
-def gen_api_key(svc):
+def gen_api_key(svc, name="odoo-gov"):
     """Sinh API key cho svc qua internal _generate (chay trong shell).
 
     Odoo 19: res.users.apikeys._generate(scope, name, uid?) - thu nhieu
@@ -87,13 +87,13 @@ def gen_api_key(svc):
     expiry = datetime.datetime.now() + datetime.timedelta(days=89)
     attempts = [
         # Odoo 19: _generate(scope, name, expiration_date) tren with_user(svc)
-        lambda: akm._generate(None, "odoo-gov", expiry),
-        lambda: akm._generate("rpc", "odoo-gov", expiry),
+        lambda: akm._generate(None, name, expiry),
+        lambda: akm._generate("rpc", name, expiry),
         # Cu hon: _generate(scope, name, uid)
-        lambda: akm._generate(None, "odoo-gov", svc.id),
-        lambda: akm._generate("rpc", "odoo-gov", svc.id),
-        lambda: akm._generate(None, "odoo-gov"),
-        lambda: akm._generate("rpc", "odoo-gov"),
+        lambda: akm._generate(None, name, svc.id),
+        lambda: akm._generate("rpc", name, svc.id),
+        lambda: akm._generate(None, name),
+        lambda: akm._generate("rpc", name),
     ]
     err = None
     for attempt in attempts:

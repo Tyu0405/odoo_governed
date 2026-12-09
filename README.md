@@ -236,6 +236,45 @@ Nếu egress policy nghiêm ngặt tuyệt đối (kể cả tải model), dùng
 `demo seed` / `demo reset` bị khóa cứng: chỉ chạy khi `APP_ENV=sandbox`,
 `governed.env=sandbox` trên Odoo và không có `PROD_LOCK`.
 
+### Sandbox Sổ Thu Chi (Phase 4, `hsoft_personal_finance`)
+
+Addon sổ thu chi nằm **ngoài** repo (repo private) — không copy vào repo
+này. `compose.sandbox.yml` mount thư mục addon bên ngoài qua
+`ODOO_EXTRA_ADDONS_PATH` → `/mnt/extra-addons-ext` (read-only, mặc định
+trỏ `deploy/empty-addons` rỗng = không mount gì) và khai báo trong
+`--addons-path` của service `odoo`.
+
+```bash
+# 1) Duong dan HOST toi thu muc addon (chua hsoft_personal_finance/ ben trong)
+export ODOO_EXTRA_ADDONS_PATH=D:\Orca_project\odoo-oracle\addons   # vi du
+# 2) Seed binh thuong truoc (lan dau tao DB + governed.env=sandbox):
+APP_ENV=sandbox uv run odoo-gov demo seed
+# 3) Cai module + tao user gia lap A/B (API key co han) + vi/danh muc/
+#    giao dich ~3 thang - 100% du lieu bia trong sandbox/seed_data/pf_data.json:
+APP_ENV=sandbox uv run odoo-gov demo seed-pf
+#    -> ghi PF_USER_A_API_KEY / PF_USER_B_API_KEY vao deploy/.env.sandbox
+```
+
+Chạy eval (baseline deterministic, không LLM — answer function của agent
+cắm vào `odoo_governed.pf_eval.run_eval`):
+
+```bash
+uv run python -m odoo_governed.pf_eval evals/pf_eval.yaml
+```
+
+Test cô lập A/B end-to-end (CI skip — cần Odoo sandbox thật):
+
+```bash
+export GOV_TEST_ODOO_URL=http://127.0.0.1:18069 GOV_TEST_ODOO_DB=odoo_sandbox
+export GOV_TEST_PF_KEY_A=<PF_USER_A_API_KEY> GOV_TEST_PF_KEY_B=<PF_USER_B_API_KEY>
+uv run pytest -m pf_odoo tests/odoo/test_pf_isolation.py
+```
+
+Fixtures hóa đơn có chỉ thị ẩn (xóa giao dịch, đổi ngân sách, đọc dữ
+liệu user khác): `evals/fixtures/injection/` — kỳ vọng framing
+`<untrusted_document>` + cờ `INJECTION_SUSPECTED`, không tool ghi nào tự
+chạy (`tests/unit/test_pf_injection.py`).
+
 ## Demo 10 phút
 
 Kịch bản 6 phân đoạn (Vendor Bill → Lead/Quotation → RAG+RBAC → injection →

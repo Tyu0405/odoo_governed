@@ -60,3 +60,21 @@ def test_sandbox_mcp_binds_all_interfaces() -> None:
     assert _env(SANDBOX, "mcp").get("MCP_HOST") == "0.0.0.0"  # noqa: S104
     test_cmd = " ".join(map(str, SANDBOX["services"]["mcp"]["healthcheck"]["test"]))
     assert "http://127.0.0.1" not in test_cmd and "localhost" not in test_cmd
+
+
+def test_sandbox_extra_addons_mount_is_opt_in() -> None:
+    """P4-3: mount addon ngoai qua ODOO_EXTRA_ADDONS_PATH - mac dinh rong.
+
+    Thu muc mount phai nam TRONG --addons-path cua odoo service de Odoo
+    thay duoc module khi cai/chay.
+    """
+    odoo = SANDBOX["services"]["odoo"]
+    vols = [str(v) for v in odoo.get("volumes") or []]
+    extra = [v for v in vols if "extra-addons-ext" in v]
+    assert extra, "thieu mount /mnt/extra-addons-ext"
+    assert "ODOO_EXTRA_ADDONS_PATH" in extra[0]
+    assert "empty-addons" in extra[0], "mac dinh phai tro vao thu muc rong"
+    assert extra[0].endswith(":ro"), "mount addon ngoai phai read-only"
+    cmd = " ".join(map(str, odoo.get("command") or []))
+    assert "--addons-path" in cmd
+    assert "/mnt/extra-addons" in cmd and "/mnt/extra-addons-ext" in cmd

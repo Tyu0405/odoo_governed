@@ -82,6 +82,7 @@ asyncio_mode = "auto"
 markers = [
     "postgres: test can Postgres + pgvector that (skip khi khong co GOV_TEST_DATABASE_URL)",
     "odoo: test can Odoo that (skip khi khong co GOV_TEST_ODOO_URL)",
+    "pf_odoo: test co lap user A/B can Odoo sandbox + addon hsoft_personal_finance da seed (skip khi khong co GOV_TEST_PF_KEY_*)",
     "safety: bo test an toan SRS muc 9 (tests/safety/) - chay rieng bang pytest -m safety",
 ]
 addopts = "-m 'not postgres and not odoo' -q"
