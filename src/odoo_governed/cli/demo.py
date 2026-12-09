@@ -127,10 +127,30 @@ def _compose_exec(
     return proc.returncode, proc.stdout + proc.stderr
 
 
+def _missing_sandbox_db_password() -> str | None:
+    """Fail-closed: khong co password postgres mac dinh trong source.
+
+    `demo seed/seed-pf/reset` truyen --db_password vao `odoo` qua exec -
+    bat buoc SANDBOX_ODOO_DB_PASSWORD tren env va phai trung password
+    postgres odoo-db da nhan luc `docker compose up` (init volume).
+    """
+    pw = os.environ.get("SANDBOX_ODOO_DB_PASSWORD", "").strip()
+    if not pw or pw.startswith("CHANGE_ME"):
+        return (
+            "SANDBOX_ODOO_DB_PASSWORD chua dat (hoac con CHANGE_ME) - bat buoc "
+            "cho `demo seed/seed-pf/reset`, khong co password mac dinh. Export "
+            "cung gia tri da dung luc `docker compose up` (postgres chi nhan "
+            "password khi init volume; doi thi phai xoa odoo-db-data va up lai)."
+        )
+    return None
+
+
 def _odoo_db_args() -> list[str]:
     """`docker compose exec` di thang vao `odoo`, khong qua entrypoint nen
     phai truyen --db_* tuong minh (entrypoint tu gan luc server start)."""
-    pw = os.environ.get("SANDBOX_ODOO_DB_PASSWORD", "sandbox_only_change_me")
+    if bad := _missing_sandbox_db_password():
+        raise RuntimeError(bad)
+    pw = os.environ["SANDBOX_ODOO_DB_PASSWORD"].strip()
     return [
         "--db_host",
         "odoo-db",
@@ -267,6 +287,9 @@ def demo_seed(settings: Settings) -> int:
     if not ok:
         return _locked(reason)
 
+    if bad := _missing_sandbox_db_password():
+        return _err(bad)
+
     compose = _compose_base()
     if compose is None:
         return _err("khong tim thay `docker` tren PATH")
@@ -383,6 +406,9 @@ def demo_seed_pf(settings: Settings) -> int:
     if not (Path(addons_dir) / PF_MODULE / "__manifest__.py").is_file():
         return _err(f"khong thay {PF_MODULE}/__manifest__.py trong {addons_dir}")
 
+    if bad := _missing_sandbox_db_password():
+        return _err(bad)
+
     compose = _compose_base()
     if compose is None:
         return _err("khong tim thay `docker` tren PATH")
@@ -441,6 +467,9 @@ def demo_reset(settings: Settings, *, odoo_env: str | None) -> int:
     if bad := _check_local_url(base_url):
         return _err(bad)
     db = settings.expected_odoo_db or "odoo_sandbox"
+
+    if bad := _missing_sandbox_db_password():
+        return _err(bad)
 
     compose = _compose_base()
     if compose is None:
