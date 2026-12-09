@@ -6,6 +6,7 @@
   var OVERVIEW = null;
   var AUDIT = { decision: "", rows: [], counts: {}, total: 0 };
   var KEYS = { scope: "active", items: [] };
+  var CREDS = { items: [] };
   var EGRESS = null;
   var POLICY = null;
 
@@ -217,7 +218,7 @@
     });
     closeNavDrawer();
     if (name === "audit") loadAudit();
-    if (name === "keys") loadKeys();
+    if (name === "keys") { loadKeys(); loadCredentials(); }
     if (name === "egress") loadEgress();
   }
 
@@ -940,6 +941,163 @@
     });
     $("keys-q").addEventListener("input", paintKeys);
     $("create-key-btn").addEventListener("click", createKeyModal);
+    initCredentials();
+  }
+
+  // ---------- User Odoo Credentials (pf_*) ----------
+  function loadCredentials() {
+    var tbody = $("creds-tbody");
+    tbody.innerHTML = "";
+    tbody.appendChild(el("tr", "skel-row"));
+    api("/admin/api/credentials").then(function (j) {
+      CREDS.items = j.data.credentials || [];
+      paintCredentials();
+    }).catch(function (e) {
+      if (!e.handled) toast(e.message || "Khong tai duoc credentials", true);
+      tbody.innerHTML = "";
+      $("creds-note").textContent = "Credential store unavailable: " + (e.message || "");
+    });
+  }
+
+  function paintCredentials() {
+    var tbody = $("creds-tbody");
+    tbody.innerHTML = "";
+    $("creds-empty").hidden = CREDS.items.length > 0;
+    var note = $("creds-note");
+    note.innerHTML = "";
+    note.appendChild(el("div", "kv")).appendChild(el("span", "k",
+      CREDS.items.length + " credential(s) — key luu gcm1.*, khong bao gio hien lai plaintext"));
+    CREDS.items.forEach(function (c) {
+      var tr = el("tr");
+      var kid = el("td");
+      kid.appendChild(el("span", "mono", (c.scoped_key_id || "").slice(0, 8) + "…"));
+      tr.appendChild(kid);
+      tr.appendChild(el("td", null, c.odoo_login));
+      tr.appendChild(el("td", "num-r", String(c.odoo_uid)));
+      tr.appendChild(el("td", "mono", c.api_key_masked || "—"));
+      tr.appendChild(el("td", "num", fmtTs(c.expires_at)));
+      var tdS = el("td");
+      tdS.appendChild(el("span",
+        "pill " + (c.is_expired ? "pill-warning" : "pill-positive"),
+        c.is_expired ? "EXPIRED" : "ACTIVE"));
+      tr.appendChild(tdS);
+      var tdA = el("td");
+      var rb = el("button", "btn-link", "Revoke");
+      rb.type = "button";
+      rb.addEventListener("click", function () { revokeCredential(c); });
+      tdA.appendChild(rb);
+      tr.appendChild(tdA);
+      tbody.appendChild(tr);
+    });
+  }
+
+  function revokeCredential(c) {
+    askReason({
+      title: "Revoke Odoo credential?",
+      sub: "Scoped key " + (c.scoped_key_id || "").slice(0, 8) + "… (" + c.odoo_login +
+        ") se mat quyen pf_* ngay lap tuc. Gan lai bat cu luc nao.",
+      danger: true,
+      confirmLabel: "Revoke",
+      presets: ["OFFBOARD - nguoi dung roi team", "LEAK - nghi ngo lo key", "ROTATE - xoay key dinh ky"],
+    }).then(function (reason) {
+      if (reason == null) return;
+      api("/admin/api/credentials/" + c.scoped_key_id + "/revoke", {
+        method: "POST",
+        body: { reason: reason },
+      }).then(function () { toast("Credential revoked"); loadCredentials(); })
+        .catch(function (e) { toast(e.message || "Revoke failed", true); });
+    });
+  }
+
+  function attachCredentialModal() {
+    var activeKeys = KEYS.items.filter(function (k) { return k.is_active && !k.is_expired; });
+    openModal(function (box) {
+      box.appendChild(el("h2", null, "Attach Odoo credential"));
+      box.appendChild(el("p", "modal-sub",
+        "API key Odoo (Preferences > Security) duoc ma hoa AES-256-GCM, write-only. " +
+        "Moi loi goi pf_* se verify uid that khop odoo_uid."));
+      var f1 = el("div", "field");
+      f1.appendChild(el("label", "field-label", "Scoped key (chi key dang active)"));
+      var keySel = el("select", "select");
+      activeKeys.forEach(function (k) {
+        var o = el("option", null, k.caller_id + " (" + k.caller_role + ") ogk_…" + k.key_sha256_prefix);
+        o.value = k.key_id;
+        keySel.appendChild(o);
+      });
+      f1.appendChild(keySel);
+      box.appendChild(f1);
+      var f2 = el("div", "field");
+      f2.appendChild(el("label", "field-label", "Odoo login (email user)"));
+      var loginIn = el("input", "input mono");
+      loginIn.placeholder = "user@example.com";
+      f2.appendChild(loginIn);
+      box.appendChild(f2);
+      var f3 = el("div", "field");
+      f3.appendChild(el("label", "field-label", "Odoo UID (integer)"));
+      var uidIn = el("input", "input mono");
+      uidIn.placeholder = "42";
+      f3.appendChild(uidIn);
+      box.appendChild(f3);
+      var f4 = el("div", "field");
+      f4.appendChild(el("label", "field-label", "Odoo API key (write-only)"));
+      var keyIn = el("input", "input input-pw");
+      keyIn.type = "password";
+      keyIn.setAttribute("autocomplete", "new-password");
+      keyIn.setAttribute("spellcheck", "false");
+      keyIn.placeholder = "API key tu Preferences > Security";
+      f4.appendChild(keyIn);
+      box.appendChild(f4);
+      var f5 = el("div", "field");
+      f5.appendChild(el("label", "field-label", "Credential expiry (BAT BUOC - key khong han bi tu choi)"));
+      var expSel = el("select", "select");
+      [["30", "30 days"], ["90", "90 days"], ["180", "180 days"], ["365", "365 days"]]
+        .forEach(function (o) {
+          var op = el("option", null, o[1]);
+          op.value = o[0];
+          expSel.appendChild(op);
+        });
+      expSel.value = "90";
+      f5.appendChild(expSel);
+      box.appendChild(f5);
+      if (!activeKeys.length) {
+        box.appendChild(el("div", "alert-warn",
+          "Khong co scoped key active nao — tao key o muc tren truoc."));
+      }
+      var actions = modalActions(box);
+      var ok = el("button", "btn btn-primary", "Attach");
+      ok.type = "button";
+      ok.disabled = !activeKeys.length;
+      ok.addEventListener("click", function () {
+        var uid = parseInt(uidIn.value.trim(), 10);
+        if (!loginIn.value.trim() || !uid || uid <= 0 || !keyIn.value.trim()) {
+          toast("Nhap day du login / uid > 0 / api key", true);
+          return;
+        }
+        ok.disabled = true;
+        api("/admin/api/credentials", {
+          method: "PUT",
+          body: {
+            scoped_key_id: keySel.value,
+            odoo_login: loginIn.value.trim(),
+            odoo_uid: uid,
+            odoo_api_key: keyIn.value.trim(),
+            expires_at: new Date(Date.now() + parseInt(expSel.value, 10) * 86400 * 1000).toISOString(),
+          },
+        }).then(function () {
+          closeModal();
+          toast("Credential attached (encrypted)");
+          loadCredentials();
+        }).catch(function (e) {
+          ok.disabled = false;
+          toast(e.message || "Attach failed", true);
+        });
+      });
+      actions.appendChild(ok);
+    });
+  }
+
+  function initCredentials() {
+    $("attach-cred-btn").addEventListener("click", attachCredentialModal);
   }
 
   // ---------- Egress ----------

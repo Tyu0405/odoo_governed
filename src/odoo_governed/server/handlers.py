@@ -12,6 +12,7 @@ import time
 from typing import Any
 
 from odoo_governed.adapters.odoo.client import OdooAdapter
+from odoo_governed.adapters.odoo.pf_client import PfClient, PfCredentialResolver, PfSession
 from odoo_governed.auth.context import CallerContext
 from odoo_governed.config import Settings
 from odoo_governed.egress.filter import EgressFilter
@@ -62,6 +63,7 @@ class Handlers:
         audit_stats: Any = None,
         rag: RagService | None = None,
         policy: PolicyEngine | None = None,
+        pf_resolver: PfCredentialResolver | None = None,
     ) -> None:
         self._s = settings
         self._odoo = adapter
@@ -73,6 +75,7 @@ class Handlers:
         self._audit_stats = audit_stats
         self._rag = rag
         self._policy = policy
+        self._pf_resolver = pf_resolver
 
     def set_extractor(self, extractor: Extractor) -> None:
         """Doi extractor luc runtime (Admin Console cap nhat egress config)."""
@@ -836,6 +839,99 @@ class Handlers:
             odoo_record_id=args["record_id"],
         )
 
+    # ================= Personal Finance (profile odoo_nh, per-user key) =================
+
+    def _pf_session(self, ctx: CallerContext) -> PfSession:
+        """Giai ma credential cua scoped key dang goi + verify uid that.
+
+        Fail-closed: profile odoo_nh chua cau hinh / credential thieu/het han /
+        uid lech -> GovernedError (kernel ghi audit deny nhu moi handler khac).
+        """
+        if self._pf_resolver is None:
+            raise GovernedError(
+                ErrorCode.ODOO_UNAVAILABLE,
+                "Profile odoo_nh chua cau hinh (ODOO_NH_BASE_URL trong) - tool pf_* bi khoa",
+            )
+        return self._pf_resolver.resolve(ctx)
+
+    @staticmethod
+    def _pf_client(session: PfSession) -> PfClient:
+        return PfClient(session.transport)
+
+    def pf_get_state(self, ctx: CallerContext, args: dict[str, Any]) -> HandlerResult:
+        session = self._pf_session(ctx)
+        state = self._pf_client(session).get_state(args["month"])
+        cites = [
+            odoo_citation("pf.transaction", int(t["id"]), str(t.get("note") or t.get("tx_type") or ""))
+            for t in state["transactions"]
+        ]
+        return HandlerResult(data=state, citations=cites)
+
+    def pf_add_transaction(self, ctx: CallerContext, args: dict[str, Any]) -> HandlerResult:
+        session = self._pf_session(ctx)
+        client = self._pf_client(session)
+
+        tx_type = args["tx_type"]
+        wallet_id = int(args["wallet_id"])
+        dest_wallet_id = int(args["dest_wallet_id"]) if args.get("dest_wallet_id") else None
+        category_id = int(args["category_id"]) if args.get("category_id") else None
+
+        # Pydantic da strict; day la kiem chung SO HUUU: wallet/category phai
+        # thuoc state cua chinh user nay (doi id sang record user khac -> chan).
+        wallets = {int(w["id"]) for w in client.list_wallets()}
+        categories = {int(c["id"]): c for c in client.list_categories()}
+        if wallet_id not in wallets:
+            raise GovernedError(ErrorCode.VALIDATION_ERROR, f"wallet_id {wallet_id} khong thuoc user nay")
+        if tx_type == "transfer":
+            if dest_wallet_id is None:
+                raise GovernedError(ErrorCode.VALIDATION_ERROR, "tx_type=transfer bat buoc dest_wallet_id")
+            if dest_wallet_id == wallet_id:
+                raise GovernedError(ErrorCode.VALIDATION_ERROR, "vi nguon va vi nhan phai khac nhau")
+            if dest_wallet_id not in wallets:
+                raise GovernedError(
+                    ErrorCode.VALIDATION_ERROR,
+                    f"dest_wallet_id {dest_wallet_id} khong thuoc user nay",
+                )
+            category_id = None
+        else:
+            if category_id is None:
+                raise GovernedError(ErrorCode.VALIDATION_ERROR, f"tx_type={tx_type} bat buoc category_id")
+            cat = categories.get(category_id)
+            if cat is None:
+                raise GovernedError(
+                    ErrorCode.VALIDATION_ERROR, f"category_id {category_id} khong thuoc user nay"
+                )
+            if cat.get("tx_type") != tx_type:
+                raise GovernedError(
+                    ErrorCode.VALIDATION_ERROR,
+                    f"category {category_id} thuoc loai '{cat.get('tx_type')}', khong phai '{tx_type}'",
+                )
+            dest_wallet_id = None
+
+        payload: dict[str, Any] = {
+            "tx_type": tx_type,
+            "amount": float(args["amount"]),
+            "wallet_id": wallet_id,
+            "dest_wallet_id": dest_wallet_id,
+            "category_id": category_id,
+            "tx_date": args.get("tx_date"),
+            "note": (args.get("note") or "").strip(),
+        }
+
+        if args.get("dry_run"):
+            return HandlerResult(data={"dry_run": True, "payload": payload})
+
+        result = client.quick_add_transaction(payload)
+        return HandlerResult(data={"state": result}, odoo_model="pf.transaction")
+
+    def pf_set_budget(self, ctx: CallerContext, args: dict[str, Any]) -> HandlerResult:
+        session = self._pf_session(ctx)
+        limit = float(args["limit_amount"])
+        if args.get("dry_run"):
+            return HandlerResult(data={"dry_run": True, "limit_amount": limit})
+        result = self._pf_client(session).quick_set_monthly_budget(limit)
+        return HandlerResult(data={"state": result, "limit_amount": limit}, odoo_model="pf.transaction")
+
     def as_dict(self) -> dict[str, Handler]:
         """Map ten tool -> handler tuong ung."""
         return {
@@ -853,4 +949,7 @@ class Handlers:
             "create_draft_crm_lead": self.create_draft_crm_lead,
             "create_draft_quotation": self.create_draft_quotation,
             "post_internal_note_on_draft": self.post_internal_note_on_draft,
+            "pf_get_state": self.pf_get_state,
+            "pf_add_transaction": self.pf_add_transaction,
+            "pf_set_budget": self.pf_set_budget,
         }

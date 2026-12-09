@@ -373,6 +373,58 @@ def build_server(settings: Settings, kernel: GovernedKernel, *, admin: Any = Non
             },
         )
 
+    # ---- Personal Finance (profile odoo_nh, credential per-user) ----
+
+    @mcp.tool(name="pf_get_state")
+    def pf_get_state(ctx: Context, month: str) -> dict[str, Any]:
+        """So thu chi ca nhan theo thang YYYY-MM. So du `balance` do Odoo tinh.
+
+        Chi search_read tren pf.* - khong goi get_quick_state (method do tu
+        ghi du lieu mac dinh). Credential: API key Odoo cua chinh scoped key.
+        """
+        return _call(ctx, "pf_get_state", {"month": month})
+
+    @mcp.tool(name="pf_add_transaction")
+    def pf_add_transaction(
+        ctx: Context,
+        tx_type: str,
+        amount: float,
+        wallet_id: int,
+        dest_wallet_id: int | None = None,
+        category_id: int | None = None,
+        tx_date: str | None = None,
+        note: str | None = None,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """Them giao dich (income/expense/transfer) cua chinh user, co dry_run."""
+        return _call(
+            ctx,
+            "pf_add_transaction",
+            {
+                "tx_type": tx_type,
+                "amount": amount,
+                "wallet_id": wallet_id,
+                "dest_wallet_id": dest_wallet_id,
+                "category_id": category_id,
+                "tx_date": tx_date,
+                "note": note,
+                "dry_run": dry_run,
+            },
+        )
+
+    @mcp.tool(name="pf_set_budget")
+    def pf_set_budget(
+        ctx: Context,
+        limit_amount: float,
+        dry_run: bool = False,
+    ) -> dict[str, Any]:
+        """Dat han muc chi thang cua chinh user, co dry_run."""
+        return _call(
+            ctx,
+            "pf_set_budget",
+            {"limit_amount": limit_amount, "dry_run": dry_run},
+        )
+
     @mcp.custom_route("/healthz", methods=["GET"])
     async def healthz(_request: Request) -> JSONResponse:
         # env_handshake phan anh handshake LUC STARTUP (verify_environment) -

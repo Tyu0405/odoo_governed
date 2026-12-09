@@ -40,6 +40,14 @@ class Settings(BaseSettings):
     odoo_api_mode: Literal["json2", "legacy"] = Field(default="json2", alias="ODOO_API_MODE")
     odoo_service_api_key: str = Field(default="", alias="ODOO_SERVICE_API_KEY")
 
+    # --- Profile ket noi `odoo_nh` (pf_* tools, key per-user) ---
+    # Kenh chinh: HTTPS public. SSH tunnel 127.0.0.1:8069 chi la du phong
+    # (chi can cau hinh URL). De trong -> moi tool pf_* tu choi (fail-closed).
+    odoo_nh_base_url: str = Field(default="", alias="ODOO_NH_BASE_URL")
+    odoo_nh_fallback_url: str = Field(default="http://127.0.0.1:8069", alias="ODOO_NH_FALLBACK_URL")
+    # DB Odoo cua profile odoo_nh; de trong -> dung EXPECTED_ODOO_DB.
+    odoo_nh_db: str = Field(default="", alias="ODOO_NH_DB")
+
     # --- MCP server ---
     mcp_transport: Literal["stdio", "streamable-http"] = Field(default="stdio", alias="MCP_TRANSPORT")
     mcp_host: str = Field(default="127.0.0.1", alias="MCP_HOST")

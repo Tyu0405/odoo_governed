@@ -69,3 +69,16 @@ roles:
       # Field redaction: sales khong bao gio thay gia von (TC-SEC-08b)
       field_redactions:
         search_products: [standard_price]
+
+  personal_finance:
+    "*":
+      allow:
+        - pf_get_state
+        - pf_add_transaction
+        - pf_set_budget
+      deny:
+        # Tool xoa/sua giao dich/vi khong ton tai tren surface; liet ke ro
+        # de doc policy la thay rang buoc fail-closed.
+        - pf_delete_transaction
+        - pf_save_wallet
+        - pf_update_transaction

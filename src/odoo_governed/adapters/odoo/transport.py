@@ -78,20 +78,38 @@ class Json2Transport:
         timeout: float = 15.0,
         retries: int = 2,
         http_client: httpx.Client | None = None,
+        fallback_base_url: str = "",
+        fallback_http_client: httpx.Client | None = None,
     ) -> None:
         self._base_url = base_url.rstrip("/")
         self._db = db
         self._retries = max(0, retries)
-        self._client = http_client or httpx.Client(
-            base_url=self._base_url,
-            timeout=timeout,
+        self._timeout = timeout
+        self._api_key = api_key
+        self._client = http_client or self._make_client(self._base_url)
+        # Kenh du phong (vd SSH tunnel 127.0.0.1:8069 khi HTTPS public chet):
+        # chi tao lazy khi request dau tien tren kenh chinh loi TransportError.
+        self._fallback_url = fallback_base_url.rstrip("/") if fallback_base_url else ""
+        self._fallback_client = fallback_http_client
+
+    def _make_client(self, base_url: str) -> httpx.Client:
+        return httpx.Client(
+            base_url=base_url,
+            timeout=self._timeout,
             headers={
-                "Authorization": f"bearer {api_key}",
-                "X-Odoo-Database": db,
+                "Authorization": f"bearer {self._api_key}",
+                "X-Odoo-Database": self._db,
                 "Content-Type": "application/json",
                 "User-Agent": "odoo-governed-mcp/0.1",
             },
         )
+
+    def _clients(self) -> list[httpx.Client]:
+        if not self._fallback_url:
+            return [self._client]
+        if self._fallback_client is None:
+            self._fallback_client = self._make_client(self._fallback_url)
+        return [self._client, self._fallback_client]
 
     def db_name(self) -> str:
         return self._db
@@ -113,16 +131,21 @@ class Json2Transport:
 
         attempts = 1 + (self._retries if method in IDEMPOTENT_METHODS else 0)
         last_exc: GovernedError | None = None
+        path = f"/json/2/{model}/{method}"
         for attempt in range(attempts):
-            try:
-                resp = self._client.post(f"/json/2/{model}/{method}", json=body)
-            except httpx.TransportError as exc:
-                last_exc = GovernedError(
-                    ErrorCode.ODOO_UNAVAILABLE,
-                    f"Khong ket noi duoc Odoo ({type(exc).__name__})",
-                    detail={"model": model, "method": method},
-                )
-            else:
+            # Moi attempt: thu kenh chinh truoc, roi kenh du phong (neu co) -
+            # fallback chi duoc dung khi kenh chinh loi ket noi, khong phai
+            # khi Odoo tra loi (4xx/5xx da day du y nghia).
+            for client in self._clients():
+                try:
+                    resp = client.post(path, json=body)
+                except httpx.TransportError as exc:
+                    last_exc = GovernedError(
+                        ErrorCode.ODOO_UNAVAILABLE,
+                        f"Khong ket noi duoc Odoo ({type(exc).__name__})",
+                        detail={"model": model, "method": method},
+                    )
+                    continue
                 if resp.status_code < 500 or attempt == attempts - 1:
                     return self._handle_response(resp, model, method)
                 last_exc = GovernedError(
@@ -130,6 +153,7 @@ class Json2Transport:
                     f"Odoo tra HTTP {resp.status_code}",
                     detail={"model": model, "method": method},
                 )
+                break  # 5xx: sang attempt tiep theo, khong thu kenh du phong
             if attempt < attempts - 1:
                 time.sleep(_RETRY_BACKOFF_S[min(attempt, len(_RETRY_BACKOFF_S) - 1)])
         raise last_exc or GovernedError(ErrorCode.ODOO_UNAVAILABLE, "Odoo khong phan hoi")

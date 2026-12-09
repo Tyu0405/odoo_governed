@@ -323,6 +323,53 @@ Giới hạn đã biết:
 - Admin Console luôn bật khi server chạy `MCP_TRANSPORT=streamable-http`
   (và yêu cầu `ADMIN_API_KEY` đã cấu hình để đăng nhập).
 
+### Profile `odoo_nh` + tool `pf_*` (sổ thu chi cá nhân)
+
+Ba tool personal finance dùng profile kết nối riêng `odoo_nh`
+(`ODOO_NH_BASE_URL` = kênh chính HTTPS public, `ODOO_NH_FALLBACK_URL` = kênh
+dự phòng SSH tunnel `http://127.0.0.1:8069`, `ODOO_NH_DB` rỗng =
+`EXPECTED_ODOO_DB`). Để trống `ODOO_NH_BASE_URL` thì mọi `pf_*` fail-closed.
+
+Khác với các tool còn lại (service user dùng chung), mỗi lời gọi `pf_*`
+dùng **API key Odoo của chính user**, map qua bảng `user_odoo_credentials`
+(migration 0004): `scoped_key_id -> odoo_login, odoo_uid, key mã hóa
+AES-256-GCM bằng ADMIN_MASTER_KEY, expires_at BẮT BUỘC`. Resolver giải mã
+(cache ≤ 3s), gọi Odoo bằng Bearer key đó, rồi kiểm lại `res.users
+context_get` khớp `odoo_uid` đã lưu — lệch thì từ chối + audit. Không bao
+giờ dùng key của user khác hay service user chung; thiếu `ADMIN_MASTER_KEY`
+thì fail-closed.
+
+- `pf_get_state(month:"YYYY-MM")`: `search_read` trên `pf.wallet`,
+  `pf.category`, `pf.budget`, `pf.transaction` (domain `month_key`). Trả
+  `balance` do Odoo tính + citation `[ODOO: pf.transaction#id ...]`.
+  **Không** gọi `get_quick_state` (method đó tự ghi dữ liệu mặc định).
+- `pf_add_transaction(...)`: gọi `pf.transaction.quick_add_transaction`,
+  validate strict (amount > 0, tx_type income/expense/transfer,
+  wallet/category phải thuộc state của chính user), có `dry_run`.
+- `pf_set_budget(limit_amount)`: gọi `quick_set_monthly_budget`, có `dry_run`.
+
+Allowlist method cứng; `write`/`unlink`/`create` trực tiếp trên mọi `pf.*`
+cùng `quick_delete_transaction`, `quick_save_wallet`, `get_quick_state` bị
+cấm tuyệt đối — không có tool xóa/sửa giao dịch hay ví.
+
+Admin gắn/thu hồi credential cho từng scoped key tại Admin Console (mục
+**User Odoo Credentials** trong màn hình Scoped MCP API Keys) hoặc qua
+`PUT/GET /admin/api/credentials` + `POST /admin/api/credentials/{id}/revoke`.
+Key là write-only: GET chỉ trả dạng masked, mọi thao tác ghi audit
+`admin_control`.
+
+#### User tạo API key Odoo có thời hạn
+
+1. Đăng nhập Odoo → avatar góc phải → **Preferences (Tùy chọn)** → tab
+   **Account Security (Bảo mật)**.
+2. Mục **Developer API Keys** → **New API Key** → đặt tên gợi nhớ → copy
+   key ngay (Odoo chỉ hiện đúng 1 lần).
+3. Gửi key cho admin để gắn vào scoped key kèm `expires_at`; khi hết hạn
+   hoặc bị revoke, `pf_*` từ chối ngay.
+4. User chỉ đăng nhập bằng **Google OAuth** (chưa có mật khẩu Odoo) phải
+   đặt mật khẩu trước — Preferences → **Change Password** — rồi mới tạo
+   được API key.
+
 ## Giấy phép
 
 MIT — xem [LICENSE](LICENSE).

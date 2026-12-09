@@ -41,6 +41,9 @@ def test_all_registered_tools_are_allowed_names() -> None:
         "create_draft_crm_lead",
         "create_draft_quotation",
         "post_internal_note_on_draft",
+        "pf_get_state",
+        "pf_add_transaction",
+        "pf_set_budget",
     }
     assert set(TOOL_CONTRACTS) == expected
 
