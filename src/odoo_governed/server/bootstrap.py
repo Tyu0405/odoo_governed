@@ -66,6 +66,8 @@ class Runtime:
     policy: PolicyEngine
     credential_store: Any
     pf_resolver: Any
+    extractor: Any = None
+    embedder: Any = None
 
 
 def build_runtime(
@@ -232,6 +234,8 @@ def build_runtime(
         policy=policy,
         credential_store=credential_store,
         pf_resolver=pf_resolver,
+        extractor=extractor,
+        embedder=embedder,
     )
 
 
@@ -335,4 +339,129 @@ def build_admin_service(runtime: Runtime) -> AdminService:
         set_extractor=runtime.handlers.set_extractor,
         credential_store=runtime.credential_store,
         pf_resolver=runtime.pf_resolver,
+    )
+
+
+@dataclass
+class AgentBundle:
+    """Thanh phan trang chat + agent LangGraph gan vao FastMCP app."""
+
+    service: Any  # AgentService
+    sessions: Any  # ChatSessionManager
+    checkpointer: Any  # PostgresSaver | InMemorySaver
+    _checkpointer_cm: Any = None  # giu context manager de dong khi thoat
+
+
+def build_agent_service(
+    runtime: Runtime,
+    *,
+    gateway_factory: Any = None,
+    model_factory: Any = None,
+    embedder: Any = None,
+    tx_store: Any = None,
+    thread_store: Any = None,
+    session_store: Any = None,
+    checkpointer: Any = None,
+    clock: Any = None,
+) -> AgentBundle:
+    """Dung AgentService + ChatSessionManager tren runtime chia se.
+
+    - checkpointer: PostgresSaver trong DB odoo_governed khi co DATABASE_URL,
+      fallback InMemorySaver (dev/test).
+    - gateway_factory: mac dinh MCP client streamable-http toi chinh server
+      nay (http://{MCP_HOST}:{MCP_PORT}); test inject
+      AgentService.kernel_gateway_factory(runtime.kernel).
+    - ChatSessionManager can ADMIN_MASTER_KEY de ma hoa scoped key - thieu
+      key -> GovernedError (fail-closed, khong mount /chat).
+    """
+    from odoo_governed.agent.rag import InMemoryPfTxEmbeddingStore
+    from odoo_governed.agent.service import AgentService, InMemoryChatThreadStore
+    from odoo_governed.agent.sessions import ChatSessionManager, InMemoryChatSessionStore
+    from odoo_governed.extract.injection import InjectionScanner
+
+    settings = runtime.settings
+    cm: Any = None
+    if checkpointer is None:
+        if settings.database_url:
+            from langgraph.checkpoint.postgres import PostgresSaver
+
+            from odoo_governed.db.migrate import ensure_checkpointer
+
+            ensure_checkpointer(settings.database_url)
+            cm = PostgresSaver.from_conn_string(settings.database_url)
+            checkpointer = cm.__enter__()
+        else:
+            from langgraph.checkpoint.memory import InMemorySaver
+
+            checkpointer = InMemorySaver()
+
+    if tx_store is None or thread_store is None or session_store is None:
+        if settings.database_url:
+            from odoo_governed.store.pg import (
+                PostgresChatSessionStore,
+                PostgresChatThreadStore,
+                PostgresPfTxEmbeddingStore,
+            )
+
+            tx_store = tx_store or PostgresPfTxEmbeddingStore(settings.database_url)
+            thread_store = thread_store or PostgresChatThreadStore(settings.database_url)
+            session_store = session_store or PostgresChatSessionStore(settings.database_url)
+        else:
+            tx_store = tx_store or InMemoryPfTxEmbeddingStore()
+            thread_store = thread_store or InMemoryChatThreadStore()
+            session_store = session_store or InMemoryChatSessionStore()
+
+    embedder = embedder or runtime.embedder
+    if embedder is None:
+        from odoo_governed.rag.embeddings import build_embedding_provider
+
+        embedder = build_embedding_provider(
+            settings.embedding_model,
+            dim=settings.embedding_dim,
+            egress=runtime.egress,
+            cache_dir=settings.embedding_cache_dir,
+        )
+        if settings.database_url:
+            from odoo_governed.store.pg import check_embedding_dim
+
+            check_embedding_dim(embedder.dim)
+
+    if gateway_factory is None:
+        from odoo_governed.agent.tools import McpHttpGateway
+
+        base = f"http://{settings.mcp_host}:{settings.mcp_port}"
+
+        def _mk(scoped_key: str) -> Any:
+            return McpHttpGateway(base, scoped_key)
+
+        gateway_factory = _mk
+
+    sessions = ChatSessionManager(
+        store=session_store,
+        master_key=settings.admin_master_key.get_secret_value(),
+        ttl_s=int(settings.chat_session_ttl_s),
+        clock=clock,
+    )
+    service = AgentService(
+        settings=settings,
+        audit_logger=runtime.audit_logger,
+        egress_config_store=runtime.egress_config_store,
+        egress=runtime.egress,
+        extractor=runtime.extractor,
+        scanner=InjectionScanner(),
+        embedder=embedder,
+        tx_store=tx_store,
+        thread_store=thread_store,
+        checkpointer=checkpointer,
+        key_store=runtime.key_store,
+        gateway_factory=gateway_factory,
+        model_factory=model_factory,
+        confirm_ttl_s=settings.chat_confirm_ttl_s,
+        clock=clock,
+    )
+    return AgentBundle(
+        service=service,
+        sessions=sessions,
+        checkpointer=checkpointer,
+        _checkpointer_cm=cm,
     )

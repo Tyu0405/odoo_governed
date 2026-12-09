@@ -69,8 +69,14 @@ def _probe_odoo(settings: Settings) -> bool:
         return False
 
 
-def build_server(settings: Settings, kernel: GovernedKernel, *, admin: Any = None) -> FastMCP:
-    """Dung FastMCP server dang ky day du tool contracts (+ Admin Console)."""
+def build_server(
+    settings: Settings,
+    kernel: GovernedKernel,
+    *,
+    admin: Any = None,
+    chat: Any = None,
+) -> FastMCP:
+    """Dung FastMCP server dang ky day du tool contracts (+ Admin Console + Chat)."""
     mcp: FastMCP = FastMCP(
         "odoo-governed",
         instructions=(
@@ -449,6 +455,11 @@ def build_server(settings: Settings, kernel: GovernedKernel, *, admin: Any = Non
 
         register_admin_routes(mcp, admin, settings)
 
+    if chat is not None:
+        from odoo_governed.chat.http import register_chat_routes
+
+        register_chat_routes(mcp, service=chat.service, sessions=chat.sessions, settings=settings)
+
     return mcp
 
 
@@ -458,15 +469,27 @@ def serve(settings: Settings, runtime: Runtime | GovernedKernel) -> None:
     `runtime` la ket qua build_runtime() (kernel + stores). Truyen thang
     GovernedKernel (tu hop le thu) van duoc - Admin Console se khong co.
     """
-    from odoo_governed.server.bootstrap import Runtime, build_admin_service
+    from odoo_governed.server.bootstrap import (
+        Runtime,
+        build_admin_service,
+        build_agent_service,
+    )
 
     if isinstance(runtime, Runtime):
         kernel = runtime.kernel
         admin = build_admin_service(runtime)
+        # Trang chat can ADMIN_MASTER_KEY de ma hoa scoped key trong session +
+        # chi co nghia tren HTTP; thieu key -> khong mount /chat (fail-closed).
+        chat = (
+            build_agent_service(runtime)
+            if (settings.admin_master_key.get_secret_value() and settings.mcp_transport == "streamable-http")
+            else None
+        )
     else:
         kernel = runtime
         admin = None
-    mcp = build_server(settings, kernel, admin=admin)
+        chat = None
+    mcp = build_server(settings, kernel, admin=admin, chat=chat)
     if settings.mcp_transport == "streamable-http":
         import uvicorn
 

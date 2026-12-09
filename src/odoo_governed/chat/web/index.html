@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sổ thu chi AI — odoo_governed</title>
+  <link rel="stylesheet" href="/chat/static/chat.css" />
+</head>
+<body>
+  <div class="chat-shell">
+    <header class="chat-topbar">
+      <div class="brand">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" width="20" height="20">
+          <path d="M12 2.5 4.5 5.4v6.1c0 4.6 3.2 8.2 7.5 10 4.3-1.8 7.5-5.4 7.5-10V5.4L12 2.5Z"
+                stroke="#1b6c80" stroke-width="1.6" stroke-linejoin="round"/>
+          <path d="M8.4 12.1h7.2M12 8.6v7" stroke="#1b6c80" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+        <span class="brand-name">Sổ thu chi AI</span>
+      </div>
+      <div class="topbar-right">
+        <select id="thread-picker" class="input thread-picker" title="Thread"></select>
+        <button class="btn" id="new-thread" type="button">+ Thread mới</button>
+        <span class="caller" id="caller-id"></span>
+        <button class="btn" id="logout-btn" type="button">Đăng xuất</button>
+      </div>
+    </header>
+
+    <main class="chat-main">
+      <div class="chat-scroll" id="chat-scroll"></div>
+
+      <div class="confirm-card" id="confirm-card" hidden>
+        <div class="confirm-head">
+          <span class="pill pill-warning">Cần xác nhận</span>
+          <span class="confirm-tool" id="confirm-tool"></span>
+          <span class="confirm-exp" id="confirm-exp"></span>
+        </div>
+        <pre class="confirm-preview" id="confirm-preview"></pre>
+        <div class="confirm-actions">
+          <button class="btn btn-primary" id="confirm-yes" type="button">Đồng ý</button>
+          <button class="btn btn-danger" id="confirm-no" type="button">Từ chối</button>
+        </div>
+      </div>
+
+      <form class="chat-input" id="chat-form">
+        <label class="attach" title="Đính kèm hóa đơn (ảnh/text)">
+          <input type="file" id="receipt-file" hidden />
+          <span class="attach-btn" id="attach-label">📎</span>
+        </label>
+        <input class="input" id="chat-text" type="text" placeholder="Nhắn gì đó… (vd: số dư tháng này)"
+               autocomplete="off" maxlength="4000" />
+        <button class="btn btn-primary" id="chat-send" type="submit">Gửi</button>
+      </form>
+      <div class="receipt-note" id="receipt-note" hidden></div>
+    </main>
+  </div>
+  <script src="/chat/static/chat.js" defer></script>
+</body>
+</html>

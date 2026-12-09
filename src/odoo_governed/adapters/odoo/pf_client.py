@@ -211,6 +211,7 @@ class PfClient:
             "month_income": income,
             "month_expense": expense,
             "monthly_limit": float((budget or {}).get("monthly_limit") or 0),
+            "budget": budget,
             "wallets": wallets,
             "categories": categories,
             "transactions": txs,
