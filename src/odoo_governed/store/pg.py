@@ -851,3 +851,191 @@ class PostgresUserCredentialStore:
                 (env,),
             )
             return [self._to_record(r) for r in cur.fetchall()]
+
+
+class PostgresPfTxEmbeddingStore:
+    """Store `pf_tx_embeddings` (migration 0005) - RAG giao dich theo user.
+
+    Moi query deu pre-filter `user_id = %s AND env = %s` o SQL - user A
+    khong doc duoc embedding cua user B du phia goi sai.
+    """
+
+    def __init__(self, conninfo: str) -> None:
+        self._conninfo = conninfo
+
+    def upsert_tx(
+        self,
+        *,
+        env: str,
+        user_id: str,
+        tx_id: int,
+        tx_date: str,
+        content: str,
+        embedding: list[float],
+        metadata: dict[str, Any],
+    ) -> None:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO pf_tx_embeddings (env, user_id, tx_id, tx_date, content, "
+                "embedding, metadata, updated_at) "
+                "VALUES (%s,%s,%s,NULLIF(%s,'')::date,%s,%s::vector,%s,NOW()) "
+                "ON CONFLICT (env, user_id, tx_id) DO UPDATE SET tx_date = EXCLUDED.tx_date, "
+                "content = EXCLUDED.content, embedding = EXCLUDED.embedding, "
+                "metadata = EXCLUDED.metadata, updated_at = NOW()",
+                (env, UUID(user_id), tx_id, tx_date, content, _vec_literal(embedding), json.dumps(metadata)),
+            )
+
+    def search(
+        self,
+        *,
+        env: str,
+        user_id: str,
+        query_vector: list[float],
+        top_k: int,
+        max_distance: float,
+    ) -> list[Any]:
+        from odoo_governed.agent.rag import PfTxHit
+        from odoo_governed.rag.odoo_live import odoo_citation
+
+        with psycopg.connect(self._conninfo) as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT tx_id, tx_date::text AS tx_date, content, metadata, "
+                "embedding <=> %s::vector AS distance "
+                "FROM pf_tx_embeddings WHERE env = %s AND user_id = %s "
+                "AND embedding <=> %s::vector <= %s "
+                "ORDER BY distance ASC LIMIT %s",
+                (
+                    _vec_literal(query_vector),
+                    env,
+                    UUID(user_id),
+                    _vec_literal(query_vector),
+                    max_distance,
+                    top_k,
+                ),
+            )
+            rows = cur.fetchall()
+        hits: list[Any] = []
+        for r in rows:
+            meta = dict(r["metadata"] or {})
+            hits.append(
+                PfTxHit(
+                    tx_id=int(r["tx_id"]),
+                    content=str(r["content"]),
+                    score=1.0 - float(r["distance"]),
+                    citations=(
+                        odoo_citation("pf.transaction", int(r["tx_id"]), str(meta.get("note") or "")),
+                    ),
+                    metadata=meta,
+                )
+            )
+        return hits
+
+    def count(self, *, env: str, user_id: str) -> int:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT count(*) FROM pf_tx_embeddings WHERE env = %s AND user_id = %s",
+                (env, UUID(user_id)),
+            )
+            row = cur.fetchone()
+            return int(row[0]) if row else 0
+
+
+class PostgresChatThreadStore:
+    """Store `chat_threads` (migration 0005) - ownership thread <-> scoped key."""
+
+    def __init__(self, conninfo: str) -> None:
+        self._conninfo = conninfo
+
+    def ensure(self, *, env: str, thread_id: str, scoped_key_id: str) -> None:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO chat_threads (thread_id, env, scoped_key_id) "
+                "VALUES (%s,%s,%s) ON CONFLICT (thread_id) DO NOTHING",
+                (thread_id, env, UUID(scoped_key_id)),
+            )
+
+    def owner_of(self, env: str, thread_id: str) -> str | None:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT scoped_key_id::text FROM chat_threads WHERE env = %s AND thread_id = %s",
+                (env, thread_id),
+            )
+            r = cur.fetchone()
+        return r[0] if r else None
+
+    def touch(self, env: str, thread_id: str, *, title: str | None = None) -> None:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "UPDATE chat_threads SET updated_at = NOW(), "
+                "title = COALESCE(%s, title) WHERE env = %s AND thread_id = %s",
+                (title, env, thread_id),
+            )
+
+    def list_threads(self, env: str, scoped_key_id: str) -> list[Any]:
+        from odoo_governed.agent.service import ChatThreadRecord
+
+        with psycopg.connect(self._conninfo) as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT thread_id, env, scoped_key_id::text AS scoped_key_id, title, "
+                "created_at, updated_at FROM chat_threads "
+                "WHERE env = %s AND scoped_key_id = %s ORDER BY updated_at DESC",
+                (env, UUID(scoped_key_id)),
+            )
+            return [ChatThreadRecord(**r) for r in cur.fetchall()]
+
+
+class PostgresChatSessionStore:
+    """Store `chat_sessions` (migration 0005) - phien chat + CSRF."""
+
+    _COLS = (
+        "token_sha256, env, scoped_key_id::text AS scoped_key_id, caller_id, "
+        "scoped_key_enc, csrf, expires_at, created_at"
+    )
+
+    def __init__(self, conninfo: str) -> None:
+        self._conninfo = conninfo
+
+    def create(self, record: Any) -> None:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO chat_sessions (token_sha256, env, scoped_key_id, caller_id, "
+                "scoped_key_enc, csrf, expires_at, created_at, last_seen_at) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,NOW())",
+                (
+                    record.token_sha256,
+                    record.env,
+                    UUID(record.scoped_key_id),
+                    record.caller_id,
+                    record.scoped_key_enc,
+                    record.csrf,
+                    record.expires_at,
+                    record.created_at,
+                ),
+            )
+
+    def get(self, token_sha256: str) -> Any:
+        from odoo_governed.agent.sessions import ChatSessionRecord
+
+        with psycopg.connect(self._conninfo) as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                f"SELECT {self._COLS} FROM chat_sessions WHERE token_sha256 = %s",  # noqa: S608 - hang cung
+                (token_sha256,),
+            )
+            r = cur.fetchone()
+        return ChatSessionRecord(**r) if r else None
+
+    def touch(self, token_sha256: str) -> None:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "UPDATE chat_sessions SET last_seen_at = NOW() WHERE token_sha256 = %s",
+                (token_sha256,),
+            )
+
+    def delete(self, token_sha256: str) -> None:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute("DELETE FROM chat_sessions WHERE token_sha256 = %s", (token_sha256,))
+
+    def sweep_expired(self, now: datetime) -> int:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute("DELETE FROM chat_sessions WHERE expires_at <= %s", (now,))
+            return int(cur.rowcount)

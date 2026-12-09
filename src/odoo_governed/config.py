@@ -77,6 +77,16 @@ class Settings(BaseSettings):
     extractor_base_url: str = Field(default="https://openrouter.ai/api/v1", alias="EXTRACTOR_BASE_URL")
     extractor_model: str = Field(default="", alias="EXTRACTOR_MODEL")
 
+    # --- Agent chat LangGraph (P4-2) ---
+    # Model chat OpenAI-compatible tro OpenRouter; model lay tu AGENT_MODEL,
+    # fallback extractor_model cua egress config. Chi hoat dong khi
+    # DATA_EGRESS_POLICY=cloud_zdr + co key; local_only -> chat bao chua bat.
+    agent_model: str = Field(default="", alias="AGENT_MODEL")
+    agent_base_url: str = Field(default="https://openrouter.ai/api/v1", alias="AGENT_BASE_URL")
+    # Tuoi tho session trang chat (cookie ogov_chat) va the xac nhan HITL.
+    chat_session_ttl_s: float = Field(default=8 * 3600.0, alias="CHAT_SESSION_TTL_S")
+    chat_confirm_ttl_s: int = Field(default=300, alias="CHAT_CONFIRM_TTL_S")
+
     # --- RAG ---
     rag_min_similarity: float = Field(default=0.35, alias="RAG_MIN_SIMILARITY")
     embedding_dim: int = Field(default=1024, alias="EMBEDDING_DIM")

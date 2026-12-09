@@ -865,6 +865,16 @@ class Handlers:
             odoo_citation("pf.transaction", int(t["id"]), str(t.get("note") or t.get("tx_type") or ""))
             for t in state["transactions"]
         ]
+        cites += [
+            odoo_citation("pf.wallet", int(w["id"]), str(w.get("name") or ""))
+            for w in state["wallets"]
+            if w.get("id")
+        ]
+        budget = state.get("budget") or {}
+        if budget.get("id"):
+            cites.append(
+                odoo_citation("pf.budget", int(budget["id"]), f"monthly_limit={budget.get('monthly_limit')}")
+            )
         return HandlerResult(data=state, citations=cites)
 
     def pf_add_transaction(self, ctx: CallerContext, args: dict[str, Any]) -> HandlerResult:
