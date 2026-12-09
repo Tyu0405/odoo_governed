@@ -10,6 +10,7 @@ import os
 from typing import TYPE_CHECKING, Any
 
 from mcp.server.fastmcp import Context, FastMCP
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
@@ -378,10 +379,12 @@ def build_server(settings: Settings, kernel: GovernedKernel, *, admin: Any = Non
         # luon True o day vi serve khong chay khi handshake fail; marker
         # governed.env doi SAU khi serve khong bi endpoint nay bat lai.
         # /healthz xanh = handshake startup OK + DB song + Odoo song.
+        # Probes sync (psycopg/httpx) chay tren threadpool - khong block
+        # event loop de /mcp + admin routes van tra loi trong luc probe.
         checks = {
             "env_handshake": True,
-            "db": _probe_db(settings),
-            "odoo": _probe_odoo(settings),
+            "db": await run_in_threadpool(_probe_db, settings),
+            "odoo": await run_in_threadpool(_probe_odoo, settings),
         }
         ok = all(checks.values())
         return JSONResponse(

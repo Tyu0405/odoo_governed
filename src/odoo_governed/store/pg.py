@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
+from uuid import UUID
 
 import psycopg
 from psycopg.rows import dict_row
@@ -195,6 +196,10 @@ class PostgresKeyStore:
         return row[0] if row else ""
 
     def revoke_key(self, key_id: str) -> bool:
+        try:
+            UUID(key_id)
+        except ValueError:
+            return False
         with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
             cur.execute("UPDATE api_keys SET is_active = FALSE WHERE key_id = %s", (key_id,))
             return cur.rowcount == 1
