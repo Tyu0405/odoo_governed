@@ -12,6 +12,7 @@ import hashlib
 import json
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 from odoo_governed.adapters.odoo.client import FakeOdooTransport, OdooAdapter
@@ -54,7 +55,7 @@ def cmd_migrate(_args: argparse.Namespace) -> int:
 def cmd_serve(args: argparse.Namespace) -> int:
     from odoo_governed.adapters.odoo.env_guard import verify_environment
     from odoo_governed.server.app import serve
-    from odoo_governed.server.bootstrap import build_kernel
+    from odoo_governed.server.bootstrap import build_runtime
 
     settings = get_settings()
     if args.transport:
@@ -77,7 +78,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
         print(f"ENV_MISMATCH_FATAL: {exc.message}", file=sys.stderr)
         return 2
 
-    serve(settings, build_kernel(settings, adapter=adapter))
+    serve(settings, build_runtime(settings, adapter=adapter))
     return 0
 
 
@@ -290,6 +291,7 @@ def _record_export_audit(
     args_summary = {"env": settings.app_env, "from": ts_from, "to": ts_to}
     entry = AuditEntry(
         trace_id=new_trace_id(),
+        timestamp_utc=datetime.now(UTC),
         env=settings.app_env,
         caller_id="odoo-gov-cli",
         caller_role="admin",

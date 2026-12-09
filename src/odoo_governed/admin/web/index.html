@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>odoo_governed Admin Console</title>
+  <link rel="stylesheet" href="/admin/static/admin.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
+      <div class="brand">
+        <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M12 2.5 4.5 5.4v6.1c0 4.6 3.2 8.2 7.5 10 4.3-1.8 7.5-5.4 7.5-10V5.4L12 2.5Z"
+                stroke="#1b6c80" stroke-width="1.6" stroke-linejoin="round"/>
+          <path d="M8.4 12.1h7.2M12 8.6v7" stroke="#1b6c80" stroke-width="1.6" stroke-linecap="round"/>
+        </svg>
+        <div>
+          <div class="brand-name">odoo_governed</div>
+          <div class="brand-sub">Admin Console</div>
+        </div>
+      </div>
+      <nav class="nav" role="tablist" aria-label="Screens">
+        <button class="nav-item is-active" role="tab" aria-selected="true" data-screen="overview" id="nav-overview">
+          Overview &amp; Kill Switch
+          <span class="nav-dot" id="nav-ks-dot" hidden></span>
+        </button>
+        <button class="nav-item" role="tab" aria-selected="false" data-screen="audit" id="nav-audit">
+          Audit Log Viewer
+          <span class="nav-count" id="nav-audit-count" hidden></span>
+        </button>
+        <button class="nav-item" role="tab" aria-selected="false" data-screen="keys" id="nav-keys">
+          Scoped MCP API Keys
+        </button>
+        <button class="nav-item" role="tab" aria-selected="false" data-screen="egress" id="nav-egress">
+          AI Extractor &amp; Egress
+        </button>
+      </nav>
+      <div class="sidebar-foot">
+        <div>Admin Session · <span class="mono" id="session-fp">key_sha256: —</span></div>
+        <div id="healthz-note">/healthz: —</div>
+        <button class="btn" id="logout-btn">Sign out</button>
+      </div>
+    </aside>
+
+    <div class="overlay" id="nav-overlay"></div>
+
+    <div class="main">
+      <header class="topbar">
+        <button class="menu-btn" id="menu-btn" aria-label="Open navigation" aria-expanded="false">
+          <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+        </button>
+        <span class="env-pill env-sandbox" id="env-pill">ENV</span>
+        <div class="conn-strip">
+          <span class="conn" id="conn-odoo"><span class="conn-dot"></span><span class="conn-label">Odoo 19 JSON-2</span> <span class="num" id="conn-odoo-ms"></span></span>
+          <span class="conn" id="conn-db"><span class="conn-dot"></span><span class="conn-label">PostgreSQL / pgvector</span></span>
+          <span class="conn" id="conn-or"><span class="conn-dot"></span><span class="conn-label" id="conn-or-label">OpenRouter ZDR</span></span>
+        </div>
+        <button class="ks-pill" id="ks-pill" title="Kill switch status">
+          <span class="conn-dot"></span><span id="ks-pill-label">Gate: Normal</span>
+        </button>
+      </header>
+
+      <main class="sheet" id="sheet">
+        <!-- ============ Screen 1: Overview & Kill Switch ============ -->
+        <section class="screen is-active" id="screen-overview" role="tabpanel" aria-labelledby="nav-overview">
+          <div class="page-head">
+            <div>
+              <h1>Governance Overview</h1>
+              <p class="lede" id="overview-lede">Loading…</p>
+            </div>
+            <div class="head-actions" id="reset-slot"></div>
+          </div>
+
+          <div class="status-strip" id="status-strip">
+            <div class="status-cell">
+              <div class="cell-label">ENV Handshake</div>
+              <div class="cell-value" id="hs-value">—</div>
+              <div class="cell-sub" id="hs-sub">—</div>
+            </div>
+            <div class="status-cell">
+              <div class="cell-label">Odoo 19 JSON-2</div>
+              <div class="cell-value" id="ck-odoo">—</div>
+              <div class="cell-sub" id="ck-odoo-sub">svc_odoo_governed · Draft-Only ACL</div>
+            </div>
+            <div class="status-cell">
+              <div class="cell-label">PostgreSQL 16 + pgvector</div>
+              <div class="cell-value" id="ck-db">—</div>
+              <div class="cell-sub">audit_logs append-only</div>
+            </div>
+            <div class="status-cell">
+              <div class="cell-label">Egress &amp; Extractor</div>
+              <div class="cell-value" id="ck-egress">—</div>
+              <div class="cell-sub" id="ck-egress-sub">—</div>
+            </div>
+          </div>
+
+          <div class="kpi-strip" id="kpi-strip">
+            <div class="kpi"><div class="kpi-label">Total MCP Calls (24h)</div><div class="kpi-figure num zero" id="kpi-total">0</div></div>
+            <div class="kpi"><div class="kpi-label">ALLOW</div><div class="kpi-figure num zero" id="kpi-allow">0</div><div class="kpi-sub num" id="kpi-allow-pct"></div></div>
+            <div class="kpi"><div class="kpi-label">DENY (RBAC / Policy)</div><div class="kpi-figure num zero" id="kpi-deny">0</div></div>
+            <div class="kpi"><div class="kpi-label">KILL_SWITCH_BLOCKED</div><div class="kpi-figure num zero" id="kpi-ksb">0</div></div>
+          </div>
+
+          <div class="work-row">
+            <div class="ks-block" id="ks-block">
+              <div class="ks-block-head">Effect &le; 5s · Bypass write cache · Every change logged to audit_logs</div>
+              <div class="ks-level" id="ks-l1"></div>
+              <div class="ks-level" id="ks-l2"></div>
+              <div class="ks-level" id="ks-l3-wrap" style="padding-bottom:0;border-bottom:0">
+                <div class="ks-danger-zone" id="ks-l3"></div>
+              </div>
+            </div>
+            <div class="side-stack">
+              <div class="chart-card">
+                <h3 class="sub-title">Decisions — last 24h</h3>
+                <div id="chart-slot"><svg viewBox="0 0 340 160" role="img" aria-label="24h decision chart"></svg></div>
+                <div class="legend">
+                  <span><span class="sw" style="background:#1b6c80"></span>ALLOW</span>
+                  <span><span class="sw" style="background:#c4242a"></span>DENY / BLOCKED</span>
+                </div>
+              </div>
+              <div>
+                <h3 class="sub-title">Recent blocked events</h3>
+                <div class="block-list" id="recent-blocks"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ Screen 2: Audit Log Viewer ============ -->
+        <section class="screen" id="screen-audit" role="tabpanel" aria-labelledby="nav-audit">
+          <div class="page-head">
+            <div>
+              <h1>Audit Log</h1>
+              <p class="lede"><span class="pill pill-neutral">Append-Only · INSERT/SELECT Only</span></p>
+            </div>
+            <div class="head-actions">
+              <button class="btn btn-primary" id="export-btn">Export Cold Archive</button>
+            </div>
+          </div>
+          <div class="tabs" role="tablist" aria-label="Decision filter" id="audit-tabs">
+            <button class="tab" role="tab" aria-selected="true" data-decision="">All <span class="tab-cnt" id="cnt-all"></span></button>
+            <button class="tab" role="tab" aria-selected="false" data-decision="ALLOW">ALLOW <span class="tab-cnt" id="cnt-allow"></span></button>
+            <button class="tab" role="tab" aria-selected="false" data-decision="DENY">DENY <span class="tab-cnt" id="cnt-deny"></span></button>
+            <button class="tab" role="tab" aria-selected="false" data-decision="KILL_SWITCH_BLOCKED">KILL_SWITCH_BLOCKED <span class="tab-cnt" id="cnt-ksb"></span></button>
+          </div>
+          <div class="toolbar">
+            <input class="input" id="audit-q" type="search" placeholder="Search trace_id or caller…" aria-label="Search trace_id or caller" />
+            <select class="select" id="audit-range" aria-label="Time range">
+              <option value="24">Last 24 hours</option>
+              <option value="168">Last 7 days</option>
+              <option value="720">Last 30 days</option>
+            </select>
+            <select class="select" id="audit-role" aria-label="Caller role">
+              <option value="">All roles</option>
+              <option value="admin">admin</option>
+              <option value="finance">finance</option>
+              <option value="sales">sales</option>
+              <option value="auditor">auditor</option>
+            </select>
+            <select class="select" id="audit-tool" aria-label="Tool name">
+              <option value="">All tools</option>
+            </select>
+            <button class="btn" id="audit-reset" hidden>Reset filters</button>
+            <span class="spacer"></span>
+            <span class="count-note" id="audit-count"></span>
+          </div>
+          <div class="table-wrap">
+            <table class="data" id="audit-table">
+              <thead>
+                <tr>
+                  <th>Timestamp (UTC)</th>
+                  <th>Trace ID</th>
+                  <th>Caller &amp; Role</th>
+                  <th>Tool &amp; Tier</th>
+                  <th>Decision</th>
+                  <th>Odoo / Outcome</th>
+                  <th class="num-r">Latency</th>
+                </tr>
+              </thead>
+              <tbody id="audit-tbody"></tbody>
+            </table>
+            <div class="empty-note" id="audit-empty" hidden>No audit events match the active filters.</div>
+          </div>
+        </section>
+
+        <!-- ============ Screen 3: Scoped MCP API Keys ============ -->
+        <section class="screen" id="screen-keys" role="tabpanel" aria-labelledby="nav-keys">
+          <div class="page-head">
+            <div>
+              <h1>Scoped MCP API Keys</h1>
+              <p class="lede">Scoped per caller &amp; role · Database stores SHA-256 hash only</p>
+            </div>
+            <div class="head-actions">
+              <button class="btn btn-primary" id="create-key-btn">Create API Key</button>
+            </div>
+          </div>
+          <div class="tabs" role="tablist" aria-label="Key status filter" id="keys-tabs">
+            <button class="tab" role="tab" aria-selected="true" data-scope="active">Active</button>
+            <button class="tab" role="tab" aria-selected="false" data-scope="revoked">Revoked &amp; Expired</button>
+            <button class="tab" role="tab" aria-selected="false" data-scope="all">All</button>
+          </div>
+          <div class="toolbar">
+            <input class="input" id="keys-q" type="search" placeholder="Search caller_id or role…" aria-label="Search caller id or role" />
+            <span class="spacer"></span>
+            <span class="count-note" id="keys-count"></span>
+          </div>
+          <div class="table-wrap">
+            <table class="data" id="keys-table">
+              <thead>
+                <tr>
+                  <th>Caller ID</th>
+                  <th>Role</th>
+                  <th>Key Fingerprint</th>
+                  <th>Created</th>
+                  <th>Expires</th>
+                  <th>Status</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="keys-tbody"></tbody>
+            </table>
+            <div class="empty-note" id="keys-empty" hidden>No API keys match.</div>
+          </div>
+        </section>
+
+        <!-- ============ Screen 4: AI Extractor & Egress ============ -->
+        <section class="screen" id="screen-egress" role="tabpanel" aria-labelledby="nav-egress">
+          <div class="page-head">
+            <div>
+              <h1>AI Extractor &amp; Egress</h1>
+              <p class="lede">Data egress policy, OpenRouter ZDR, write-only API key</p>
+            </div>
+          </div>
+          <div id="egress-body">
+            <div class="settings-row">
+              <div class="settings-desc">
+                <h2 class="section-title">Data Egress Policy</h2>
+                <p class="cell-note">EgressFilter gates every outbound request before it leaves the server.</p>
+                <div class="summary-box" id="egress-summary"></div>
+              </div>
+              <div>
+                <div class="radio-card is-on" id="rc-local">
+                  <input type="radio" name="egress-policy" id="pol-local" value="local_only" />
+                  <label for="pol-local">
+                    <div class="rc-title">local_only — Zero Outbound (default for PRODUCTION)</div>
+                    <div class="rc-desc">Block 100% outbound to every LLM/embedding cloud domain at EgressFilter. Local embedding + internal extractor only.</div>
+                  </label>
+                </div>
+                <div class="radio-card" id="rc-zdr">
+                  <input type="radio" name="egress-policy" id="pol-zdr" value="cloud_zdr" />
+                  <label for="pol-zdr">
+                    <div class="rc-title">cloud_zdr — Verified Zero-Data-Retention Endpoints Only</div>
+                    <div class="rc-desc">Open outbound only to declared OpenRouter endpoints with hard provider.zdr=true + data_collection=deny. PII/secret redactor runs before data leaves.</div>
+                  </label>
+                </div>
+                <div class="modal-actions" style="margin-top:8px">
+                  <button class="btn btn-primary" id="save-policy-btn">Save Policy</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-row">
+              <div class="settings-desc">
+                <h2 class="section-title">OpenRouter Extractor</h2>
+                <p class="cell-note">Structured-output extraction model routing through OpenRouter.</p>
+              </div>
+              <div>
+                <div class="notice-band" id="local-only-note" hidden>Outbound cloud calls are currently blocked by DATA_EGRESS_POLICY=local_only. Settings below are preserved for when cloud_zdr is enabled.</div>
+                <div class="field" style="margin-bottom:12px">
+                  <label class="field-label" for="model-select">EXTRACTOR_MODEL</label>
+                  <select class="select" id="model-select" style="width:100%">
+                    <option value="anthropic/claude-sonnet-4">anthropic/claude-sonnet-4 · JSON strict · ~1.9s</option>
+                    <option value="openai/gpt-4.1-mini">openai/gpt-4.1-mini · JSON strict · ~1.2s</option>
+                    <option value="google/gemini-2.5-flash">google/gemini-2.5-flash · JSON strict · ~1.4s</option>
+                    <option value="__custom__">Custom model id…</option>
+                  </select>
+                  <input class="input mono" id="model-custom" placeholder="provider/model-id" style="width:100%;margin-top:6px" hidden />
+                </div>
+                <div class="card card-pad">
+                  <h3 class="sub-title">ZDR guardrails — hard-enforced in backend</h3>
+                  <div class="guard-row">
+                    <svg width="14" height="14" viewBox="0 0 16 16" class="guard-lock" aria-hidden="true"><path d="M4 7V5a4 4 0 1 1 8 0v2h1v7H3V7h1Zm2 0h4V5a2 2 0 1 0-4 0v2Z" fill="currentColor"/></svg>
+                    <span class="g-name">provider.zdr = true</span>
+                    <span class="g-desc">Route only to providers committed to Zero Data Retention</span>
+                  </div>
+                  <div class="guard-row">
+                    <svg width="14" height="14" viewBox="0 0 16 16" class="guard-lock" aria-hidden="true"><path d="M4 7V5a4 4 0 1 1 8 0v2h1v7H3V7h1Zm2 0h4V5a2 2 0 1 0-4 0v2Z" fill="currentColor"/></svg>
+                    <span class="g-name">provider.data_collection = "deny"</span>
+                    <span class="g-desc">Never store prompts or train on payload data</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="settings-row">
+              <div class="settings-desc">
+                <h2 class="section-title">OPENROUTER_API_KEY</h2>
+                <p class="cell-note">Write-only. Stored AES-256-GCM encrypted via ADMIN_MASTER_KEY. Never returned by any API.</p>
+              </div>
+              <div>
+                <div class="summary-box" style="margin-bottom:12px">
+                  <div class="kv"><span class="k">Current key</span><span class="masked-key" id="or-key-masked">—</span></div>
+                  <div class="kv"><span class="k">Storage</span><span id="or-key-storage">Encrypted via ADMIN_MASTER_KEY</span></div>
+                  <div class="kv"><span class="k">Last updated</span><span class="num" id="or-key-updated">—</span></div>
+                </div>
+                <div class="field" style="margin-bottom:10px">
+                  <label class="field-label" for="or-key-input">Replace key (write-only)</label>
+                  <input class="input input-pw" id="or-key-input" type="password" autocomplete="new-password" spellcheck="false" placeholder="Enter new OpenRouter API key to replace…" style="width:100%" />
+                </div>
+                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                  <button class="btn btn-primary" id="save-key-btn">Save Encrypted Key</button>
+                  <button class="btn" id="test-zdr-btn">Test ZDR Connection</button>
+                </div>
+                <div class="zdr-result" id="zdr-result" aria-live="polite"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- Audit detail drawer -->
+  <div class="overlay" id="drawer-overlay"></div>
+  <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="Audit event detail" aria-hidden="true">
+    <div class="drawer-head">
+      <div>
+        <div class="mono" id="drawer-trace" style="font-size:13px;font-weight:500">—</div>
+        <div style="margin-top:6px" id="drawer-pills"></div>
+      </div>
+      <span class="spacer"></span>
+      <button class="icon-btn" id="drawer-close" aria-label="Close detail panel">
+        <svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 2l10 10M12 2L2 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="drawer-body" id="drawer-body"></div>
+  </aside>
+
+  <!-- Shared modal root -->
+  <div class="modal-backdrop" id="modal-backdrop">
+    <div class="modal" role="dialog" aria-modal="true" id="modal-box" aria-labelledby="modal-title"></div>
+  </div>
+
+  <div class="toast-region" id="toast-region" aria-live="polite" aria-atomic="false"></div>
+
+  <script src="/admin/static/admin.js" defer></script>
+</body>
+</html>

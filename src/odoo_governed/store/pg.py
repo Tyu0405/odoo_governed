@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from datetime import datetime
+from typing import TYPE_CHECKING, Any
 
 import psycopg
 from psycopg.rows import dict_row
+
+if TYPE_CHECKING:
+    from odoo_governed.admin.stores import AuditListFilters, EgressConfigRecord
 
 from odoo_governed.audit.logger import AuditEntry
 from odoo_governed.auth.keys import ApiKeyRecord
@@ -65,6 +69,26 @@ class PostgresFlagStore:
                 (flag_key, env, enabled, reason, actor),
             )
 
+    def list_all(self, env: str) -> list[FlagState]:
+        """Moi flag cua env (ca enabled/disabled) - cho Admin Console."""
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT flag_key, env, is_enabled, reason, updated_by, updated_at::text "
+                "FROM control_flags WHERE env = %s ORDER BY flag_key",
+                (env,),
+            )
+            return [
+                FlagState(
+                    flag_key=r[0],
+                    env=r[1],
+                    is_enabled=r[2],
+                    reason=r[3],
+                    updated_by=r[4],
+                    updated_at=r[5] or "",
+                )
+                for r in cur.fetchall()
+            ]
+
 
 class PostgresAuditStore:
     """Append-only: chi INSERT vao audit_logs (app role bi revoke UPDATE/DELETE)."""
@@ -75,13 +99,14 @@ class PostgresAuditStore:
     def append(self, e: AuditEntry) -> None:
         with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO audit_logs (trace_id, env, caller_id, caller_role, tool_name, "
-                "tool_tier, input_sha256, sanitized_args, policy_decision, deny_reason, "
+                "INSERT INTO audit_logs (trace_id, timestamp_utc, env, caller_id, caller_role, "
+                "tool_name, tool_tier, input_sha256, sanitized_args, policy_decision, deny_reason, "
                 "odoo_model, odoo_record_id, citations_used, egress_provider, latency_ms, "
                 "status, error_code) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                 (
                     e.trace_id,
+                    e.timestamp_utc,
                     e.env,
                     e.caller_id,
                     e.caller_role,
@@ -112,7 +137,7 @@ class PostgresKeyStore:
         with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
             cur.execute(
                 "SELECT key_id::text, env, key_sha256, caller_id, caller_role, is_active, "
-                "expires_at FROM api_keys WHERE key_sha256 = %s",
+                "expires_at, created_at FROM api_keys WHERE key_sha256 = %s",
                 (key_sha256,),
             )
             row = cur.fetchone()
@@ -126,7 +151,53 @@ class PostgresKeyStore:
             caller_role=row[4],
             is_active=row[5],
             expires_at=row[6],
+            created_at=row[7],
         )
+
+    # ---------- Admin ops (Admin Console) ----------
+
+    _KEY_COLS = "key_id::text, env, key_sha256, caller_id, caller_role, is_active, expires_at, created_at"
+
+    def list_keys(self, env: str) -> list[ApiKeyRecord]:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                f"SELECT {self._KEY_COLS} FROM api_keys WHERE env = %s ORDER BY created_at",  # noqa: S608 - hang cung
+                (env,),
+            )
+            return [
+                ApiKeyRecord(
+                    key_id=r[0],
+                    env=r[1],
+                    key_sha256=r[2],
+                    caller_id=r[3],
+                    caller_role=r[4],
+                    is_active=r[5],
+                    expires_at=r[6],
+                    created_at=r[7],
+                )
+                for r in cur.fetchall()
+            ]
+
+    def insert_key(self, record: ApiKeyRecord) -> str:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO api_keys (env, key_sha256, caller_id, caller_role, expires_at) "
+                "VALUES (%s, %s, %s, %s, %s) RETURNING key_id::text",
+                (
+                    record.env,
+                    record.key_sha256,
+                    record.caller_id,
+                    record.caller_role,
+                    record.expires_at,
+                ),
+            )
+            row = cur.fetchone()
+        return row[0] if row else ""
+
+    def revoke_key(self, key_id: str) -> bool:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute("UPDATE api_keys SET is_active = FALSE WHERE key_id = %s", (key_id,))
+            return cur.rowcount == 1
 
 
 class PostgresJobStore:
@@ -538,3 +609,154 @@ class PostgresRagStore:
             cur.execute(FTS_SQL, params)
             rows = cur.fetchall()
         return [RetrievedChunk.from_row(r, float(r["score"]), similarity=0.0) for r in rows]
+
+
+_AUDIT_COLS = (
+    "audit_id, trace_id, timestamp_utc, env, caller_id, caller_role, tool_name, "
+    "tool_tier, input_sha256, sanitized_args, policy_decision, deny_reason, "
+    "odoo_model, odoo_record_id, citations_used, egress_provider, latency_ms, "
+    "status, error_code"
+)
+
+
+def _jsonable_row(row: dict[str, Any]) -> dict[str, Any]:
+    """Row audit_logs -> JSON-safe (datetime -> ISO string)."""
+    for k, v in row.items():
+        if isinstance(v, datetime):
+            row[k] = v.isoformat()
+    return row
+
+
+class PostgresAuditReader:
+    """Doc `audit_logs` cho Admin Console (SELECT only)."""
+
+    def __init__(self, conninfo: str) -> None:
+        self._conninfo = conninfo
+
+    @staticmethod
+    def _where(filters: AuditListFilters) -> tuple[str, list[Any]]:
+        clauses = ["env = %s", "timestamp_utc >= %s", "timestamp_utc <= %s"]
+        params: list[Any] = [filters.env, filters.ts_from, filters.ts_to]
+        if filters.decision:
+            clauses.append("policy_decision = %s")
+            params.append(filters.decision)
+        if filters.tool_name:
+            clauses.append("tool_name = %s")
+            params.append(filters.tool_name)
+        if filters.caller_role:
+            clauses.append("caller_role = %s")
+            params.append(filters.caller_role)
+        if filters.search:
+            clauses.append("(trace_id ILIKE %s OR caller_id ILIKE %s)")
+            params += [f"%{filters.search}%", f"%{filters.search}%"]
+        return " AND ".join(clauses), params
+
+    def list_entries(self, filters: AuditListFilters) -> tuple[list[dict[str, Any]], int]:
+        where, params = self._where(filters)
+        with psycopg.connect(self._conninfo) as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(f"SELECT count(*) AS n FROM audit_logs WHERE {where}", params)  # noqa: S608 - where tu param co dinh
+            total = int(cur.fetchone()["n"])  # type: ignore[index]
+            cur.execute(
+                f"SELECT {_AUDIT_COLS} FROM audit_logs WHERE {where} "  # noqa: S608
+                "ORDER BY timestamp_utc DESC, audit_id DESC LIMIT %s OFFSET %s",
+                [*params, filters.limit, filters.offset],
+            )
+            rows = [_jsonable_row(dict(r)) for r in cur.fetchall()]
+        return rows, total
+
+    def decision_counts(self, filters: AuditListFilters) -> dict[str, int]:
+        base = AuditListFilters(
+            env=filters.env,
+            ts_from=filters.ts_from,
+            ts_to=filters.ts_to,
+            tool_name=filters.tool_name,
+            caller_role=filters.caller_role,
+            search=filters.search,
+        )
+        where, params = self._where(base)
+        with psycopg.connect(self._conninfo) as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                f"SELECT policy_decision, count(*) AS n FROM audit_logs "  # noqa: S608
+                f"WHERE {where} GROUP BY policy_decision",
+                params,
+            )
+            return {r["policy_decision"]: int(r["n"]) for r in cur.fetchall()}
+
+    def stats_24h(self, env: str, since: Any) -> dict[str, int]:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT policy_decision, count(*) AS n FROM audit_logs "
+                "WHERE env = %s AND timestamp_utc >= %s GROUP BY policy_decision",
+                (env, since),
+            )
+            return {r["policy_decision"]: int(r["n"]) for r in cur.fetchall()}
+
+    def hourly_series(self, env: str, since: Any) -> list[dict[str, Any]]:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT date_trunc('hour', timestamp_utc) AS hr, "
+                "count(*) FILTER (WHERE policy_decision = 'ALLOW') AS allow, "
+                "count(*) FILTER (WHERE policy_decision <> 'ALLOW') AS blocked "
+                "FROM audit_logs WHERE env = %s AND timestamp_utc >= %s "
+                "GROUP BY hr ORDER BY hr",
+                (env, since),
+            )
+            return [
+                {"hour": r["hr"], "allow": int(r["allow"]), "blocked": int(r["blocked"])}
+                for r in cur.fetchall()
+            ]
+
+
+class PostgresEgressConfigStore:
+    """Doc/ghi `admin_egress_config` (migration 0003) - 1 row/env."""
+
+    def __init__(self, conninfo: str) -> None:
+        self._conninfo = conninfo
+
+    def get(self, env: str) -> EgressConfigRecord | None:
+        from odoo_governed.admin.stores import EgressConfigRecord
+
+        with psycopg.connect(self._conninfo) as conn, conn.cursor(row_factory=dict_row) as cur:
+            cur.execute(
+                "SELECT env, data_egress_policy, extractor_model, openrouter_key_enc, "
+                "openrouter_key_masked, openrouter_key_updated_at, updated_by, updated_at "
+                "FROM admin_egress_config WHERE env = %s",
+                (env,),
+            )
+            r = cur.fetchone()
+        if r is None:
+            return None
+        return EgressConfigRecord(
+            env=r["env"],
+            data_egress_policy=r["data_egress_policy"],
+            extractor_model=r["extractor_model"],
+            openrouter_key_enc=r["openrouter_key_enc"],
+            openrouter_key_masked=r["openrouter_key_masked"],
+            openrouter_key_updated_at=r["openrouter_key_updated_at"],
+            updated_by=r["updated_by"],
+            updated_at=r["updated_at"],
+        )
+
+    def put(self, record: EgressConfigRecord) -> None:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO admin_egress_config (env, data_egress_policy, extractor_model, "
+                "openrouter_key_enc, openrouter_key_masked, openrouter_key_updated_at, "
+                "updated_by, updated_at) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,NOW()) "
+                "ON CONFLICT (env) DO UPDATE SET data_egress_policy = EXCLUDED.data_egress_policy, "
+                "extractor_model = EXCLUDED.extractor_model, "
+                "openrouter_key_enc = EXCLUDED.openrouter_key_enc, "
+                "openrouter_key_masked = EXCLUDED.openrouter_key_masked, "
+                "openrouter_key_updated_at = EXCLUDED.openrouter_key_updated_at, "
+                "updated_by = EXCLUDED.updated_by, updated_at = NOW()",
+                (
+                    record.env,
+                    record.data_egress_policy,
+                    record.extractor_model,
+                    record.openrouter_key_enc,
+                    record.openrouter_key_masked,
+                    record.openrouter_key_updated_at,
+                    record.updated_by,
+                ),
+            )

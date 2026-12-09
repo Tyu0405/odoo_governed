@@ -254,6 +254,38 @@ first/last, sha256 + bytes từng file, schema_version, exported_at, tool
 version. Mỗi export tự ghi 1 dòng vào `audit_logs`; export không sửa/xóa dòng
 nào (TODO: xóa dữ liệu hot > 365 ngày sau khi verify).
 
+### Admin Console (web UI)
+
+Chạy server HTTP rồi mở `http://<MCP_HOST>:<MCP_PORT>/admin/`:
+
+```bash
+# .env can toi thieu:
+#   ADMIN_API_KEY=<key manh, dung de dang nhap /admin/login>
+#   ADMIN_MASTER_KEY=<chuoi bi mat - bat buoc neu muon luu OpenRouter key ma hoa>
+odoo-gov serve    # MCP_TRANSPORT=streamable-http (mac dinh port trong .env)
+```
+
+- Đăng nhập bằng `ADMIN_API_KEY` → session cookie ký (`HttpOnly`,
+  `SameSite=Strict`, `Secure` khi https, TTL `ADMIN_SESSION_TTL_S`,
+  mặc định 8h). Key **không bao giờ** đi qua URL query; login rate-limit
+  5 lần/phút/IP.
+- Mọi request đổi trạng thái bắt buộc header `x-ogov-csrf` (server cấp khi
+  login). CORS mặc định chặn origin ngoài; security header (CSP, DENY
+  frame, nosniff, no-referrer) trên mọi response `/admin/*`.
+- 4 màn hình: Overview + Kill Switch (3 mức, `reason` bắt buộc), Audit Log
+  Viewer (+ export archive), Scoped MCP API Keys (plaintext hiện đúng 1
+  lần, DB chỉ lưu SHA-256), AI Extractor & Egress (`DATA_EGRESS_POLICY`,
+  `EXTRACTOR_MODEL`, OpenRouter key write-only — mã hóa AES-256-GCM bằng
+  `ADMIN_MASTER_KEY`, GET chỉ trả dạng `sk-or-...xxxx`; thiếu
+  `ADMIN_MASTER_KEY` thì từ chối lưu, fail-closed).
+- Thứ tự ưu tiên cấu hình egress: **Admin Console (bảng
+  `admin_egress_config`, migration 0003) > biến môi trường**.
+  `POST /admin/api/egress-config/test-zdr` kiểm tra ZDR qua EgressFilter
+  (`local_only` từ chối, không gửi dữ liệu ERP).
+- `POST /admin/api/sandbox/reset` trả 403 khi `APP_ENV != sandbox` hoặc
+  `PROD_LOCK` bật. Mọi thao tác ghi `audit_logs` với
+  `tool_tier='admin_control'`, actor `admin-console`, args đã redact.
+
 ## Giấy phép
 
 MIT — xem [LICENSE](LICENSE).

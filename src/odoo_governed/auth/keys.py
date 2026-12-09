@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import secrets
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Protocol
 
 
@@ -30,6 +30,7 @@ class ApiKeyRecord:
     caller_role: str
     is_active: bool = True
     expires_at: datetime | None = None
+    created_at: datetime | None = None
 
 
 class KeyStore(Protocol):
@@ -53,3 +54,41 @@ class InMemoryKeyStore:
 
     def lookup(self, key_sha256: str) -> ApiKeyRecord | None:
         return self._records.get(key_sha256)
+
+    # ---------- Admin ops (Admin Console) ----------
+
+    def list_keys(self, env: str) -> list[ApiKeyRecord]:
+        return sorted(
+            (r for r in self._records.values() if r.env == env),
+            key=lambda r: r.created_at or datetime.min.replace(tzinfo=UTC),
+        )
+
+    def insert_key(self, record: ApiKeyRecord) -> str:
+        key_id = record.key_id or f"kid-{secrets.token_hex(8)}"
+        self._records[record.key_sha256] = ApiKeyRecord(
+            key_id=key_id,
+            env=record.env,
+            key_sha256=record.key_sha256,
+            caller_id=record.caller_id,
+            caller_role=record.caller_role,
+            is_active=record.is_active,
+            expires_at=record.expires_at,
+            created_at=record.created_at,
+        )
+        return key_id
+
+    def revoke_key(self, key_id: str) -> bool:
+        for sha, rec in list(self._records.items()):
+            if rec.key_id == key_id:
+                self._records[sha] = ApiKeyRecord(
+                    key_id=rec.key_id,
+                    env=rec.env,
+                    key_sha256=rec.key_sha256,
+                    caller_id=rec.caller_id,
+                    caller_role=rec.caller_role,
+                    is_active=False,
+                    expires_at=rec.expires_at,
+                    created_at=rec.created_at,
+                )
+                return True
+        return False

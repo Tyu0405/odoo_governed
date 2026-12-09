@@ -7,8 +7,9 @@ noi Odoo that).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from odoo_governed.adapters.odoo.client import FakeOdooTransport, OdooAdapter
 from odoo_governed.adapters.odoo.transport import Json2Transport, OdooTransport
@@ -26,6 +27,9 @@ from odoo_governed.server.handlers import Handlers
 from odoo_governed.server.jobs import InMemoryJobStore
 from odoo_governed.server.kernel import GovernedKernel
 
+if TYPE_CHECKING:
+    from odoo_governed.admin.service import AdminService
+
 DEFAULT_POLICY_PATH = Path(__file__).resolve().parents[3] / "policies" / "policy.yaml"
 
 
@@ -42,7 +46,27 @@ def build_odoo_transport(settings: Settings) -> OdooTransport:
     raise NotImplementedError("ODOO_API_MODE=legacy (17/18) chua trien khai - Phase sau")
 
 
-def build_kernel(
+@dataclass
+class Runtime:
+    """Toan bo thanh phan runtime de serve() gan Admin Console + kernel."""
+
+    settings: Settings
+    kernel: GovernedKernel
+    adapter: OdooAdapter
+    egress: EgressFilter
+    killswitch: KillSwitch
+    flag_store: Any
+    audit_store: Any
+    key_store: Any
+    job_store: Any
+    audit_logger: AuditLogger
+    audit_reader: Any
+    egress_config_store: Any
+    handlers: Handlers
+    policy: PolicyEngine
+
+
+def build_runtime(
     settings: Settings,
     *,
     adapter: OdooAdapter | None = None,
@@ -55,12 +79,16 @@ def build_kernel(
     extractor: Any = None,
     rag_store: Any = None,
     embedder: Any = None,
-) -> GovernedKernel:
-    """Dung kernel day du tu settings; cho phep inject fakes cho test."""
+    egress_config_store: Any = None,
+) -> Runtime:
+    """Dung day du runtime tu settings; cho phep inject fakes cho test."""
+    audit_reader: Any
     use_pg = bool(settings.database_url)
     if use_pg:
         from odoo_governed.store.pg import (
+            PostgresAuditReader,
             PostgresAuditStore,
+            PostgresEgressConfigStore,
             PostgresFlagStore,
             PostgresJobStore,
             PostgresKeyStore,
@@ -72,20 +100,34 @@ def build_kernel(
         key_store = key_store or PostgresKeyStore(settings.database_url)
         job_store = job_store or PostgresJobStore(settings.database_url)
         rag_store = rag_store or PostgresRagStore(settings.database_url)
+        audit_reader = PostgresAuditReader(settings.database_url)
+        egress_config_store = egress_config_store or PostgresEgressConfigStore(settings.database_url)
     else:
+        from odoo_governed.admin.stores import (
+            InMemoryAuditReader,
+            InMemoryEgressConfigStore,
+        )
+
         flag_store = flag_store or InMemoryFlagStore()
         audit_store = audit_store or InMemoryAuditStore()
         key_store = key_store or InMemoryKeyStore()
         job_store = job_store or InMemoryJobStore()
+        audit_reader = InMemoryAuditReader(audit_store)
+        egress_config_store = egress_config_store or InMemoryEgressConfigStore()
+
+    # Cau hinh egress do admin luu DB UU TIEN hon env (bootstrap fallback).
+    from odoo_governed.admin.service import resolve_egress_config
+
+    eff_policy = resolve_egress_config(settings, egress_config_store).data_egress_policy
 
     allowed_hosts = {_host(settings.odoo_base_url)} if settings.odoo_base_url else set()
-    if settings.extractor_provider == "openrouter" and settings.data_egress_policy == "cloud_zdr":
+    if settings.extractor_provider == "openrouter" and eff_policy == "cloud_zdr":
         # cloud_zdr: allowlist ghim cung trong code (chi openrouter.ai) -
         # KHONG suy ra tu EXTRACTOR_BASE_URL, tranh admin mo cua cho host la.
         from odoo_governed.extract.openrouter import EGRESS_ALLOWED_HOSTS
 
         allowed_hosts |= EGRESS_ALLOWED_HOSTS
-    egress = EgressFilter(settings.data_egress_policy, allowed_hosts=allowed_hosts)
+    egress = EgressFilter(eff_policy, allowed_hosts=allowed_hosts)
     adapter = adapter or OdooAdapter(build_odoo_transport(settings))
     auth = auth or ApiKeyAuthProvider(key_store, admin_api_key=settings.admin_api_key)
     policy = policy or load_policy(DEFAULT_POLICY_PATH)
@@ -120,7 +162,20 @@ def build_kernel(
         tier0_rpm=settings.rate_limit_tier0_rpm,
         tier1_rpm=settings.rate_limit_tier1_rpm,
     )
-    extractor = extractor or build_extractor(settings, egress)
+    # Thu tu key/model extractor: stored (admin_egress_config, giai ma bang
+    # ADMIN_MASTER_KEY) > bien moi truong (OPENROUTER_API_KEY/EXTRACTOR_MODEL).
+    from odoo_governed.admin.service import resolve_openrouter_key
+
+    extractor = extractor or build_extractor(
+        settings,
+        egress,
+        api_key_override=(
+            resolve_openrouter_key(settings, egress_config_store) or None
+            if settings.extractor_provider == "openrouter"
+            else None
+        ),
+        model_override=(resolve_egress_config(settings, egress_config_store).extractor_model or None),
+    )
     # audit_logs.egress_provider = "openrouter:<model>" khi extractor cloud;
     # local_only van ghi "local" (check_provider).
     audit = AuditLogger(
@@ -140,7 +195,7 @@ def build_kernel(
         rag=rag_service,
         policy=policy,
     )
-    return GovernedKernel(
+    kernel = GovernedKernel(
         settings=settings,
         auth=auth,
         policy=policy,
@@ -149,6 +204,52 @@ def build_kernel(
         audit=audit,
         handlers=handlers.as_dict(),
     )
+    return Runtime(
+        settings=settings,
+        kernel=kernel,
+        adapter=adapter,
+        egress=egress,
+        killswitch=killswitch,
+        flag_store=flag_store,
+        audit_store=audit_store,
+        key_store=key_store,
+        job_store=job_store,
+        audit_logger=audit,
+        audit_reader=audit_reader,
+        egress_config_store=egress_config_store,
+        handlers=handlers,
+        policy=policy,
+    )
+
+
+def build_kernel(
+    settings: Settings,
+    *,
+    adapter: OdooAdapter | None = None,
+    auth: AuthProvider | None = None,
+    policy: PolicyEngine | None = None,
+    flag_store: Any = None,
+    audit_store: Any = None,
+    key_store: Any = None,
+    job_store: Any = None,
+    extractor: Any = None,
+    rag_store: Any = None,
+    embedder: Any = None,
+) -> GovernedKernel:
+    """Dung kernel day du tu settings; cho phep inject fakes cho test."""
+    return build_runtime(
+        settings,
+        adapter=adapter,
+        auth=auth,
+        policy=policy,
+        flag_store=flag_store,
+        audit_store=audit_store,
+        key_store=key_store,
+        job_store=job_store,
+        extractor=extractor,
+        rag_store=rag_store,
+        embedder=embedder,
+    ).kernel
 
 
 def _host(url: str) -> str:
@@ -166,3 +267,27 @@ def _audit_stats(store: Any) -> dict[str, int]:
     for e in entries:
         stats[e.policy_decision] = stats.get(e.policy_decision, 0) + 1
     return stats
+
+
+def build_admin_service(runtime: Runtime) -> AdminService:
+    """Dung AdminService tren cac thanh phan chia se voi kernel.
+
+    Kill switch update ghi thang vao flag_store kernel dung (hieu luc <=5s);
+    egress config PUT doi policy tren EgressFilter song va rebuild extractor
+    khi EXTRACTOR_PROVIDER=openrouter.
+    """
+    from odoo_governed.admin.service import AdminService
+
+    return AdminService(
+        settings=runtime.settings,
+        flag_store=runtime.flag_store,
+        audit_logger=runtime.audit_logger,
+        audit_reader=runtime.audit_reader,
+        key_store=runtime.key_store,
+        egress_config_store=runtime.egress_config_store,
+        killswitch=runtime.killswitch,
+        egress=runtime.egress,
+        adapter=runtime.adapter,
+        policy=runtime.policy,
+        set_extractor=runtime.handlers.set_extractor,
+    )
