@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <record id="action_governed_admin_console" model="ir.actions.client">
+        <field name="name">Governed Admin</field>
+        <field name="tag">governed_admin.console</field>
+    </record>
+
+    <menuitem
+        id="menu_governed_admin_root"
+        name="Governed Admin"
+        action="action_governed_admin_console"
+        groups="governed_admin.group_governed_admin"
+        web_icon="governed_admin,static/description/icon.png"
+        sequence="10"/>
+</odoo>
