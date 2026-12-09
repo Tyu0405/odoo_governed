@@ -44,6 +44,8 @@ from odoo_governed.extract.injection import InjectionScanner
 from odoo_governed.rag.embeddings import EmbeddingProvider
 
 DEFAULT_CONFIRM_TTL_S = 300
+# Noi dung message trong audit gioi han ngan; hoa don chi ghi hash/do dai.
+AUDIT_MESSAGE_CHARS = 500
 CHAT_DISABLED_MESSAGE = (
     "Agent chat AI chua duoc bat (DATA_EGRESS_POLICY=local_only hoac thieu cau "
     "hinh OpenRouter). Vui long bat cloud_zdr + OpenRouter API key trong Admin "
@@ -320,6 +322,17 @@ class AgentService:
         )
         return trace_id
 
+    @staticmethod
+    def _audit_message_args(message: str | None, receipt: ReceiptInput | None) -> dict[str, Any]:
+        """Audit args an toan: message cat ngan, hoa don chi hash + do dai."""
+        import hashlib
+
+        args: dict[str, Any] = {"message": (message or "")[:AUDIT_MESSAGE_CHARS]}
+        if receipt is not None:
+            args["receipt_sha256"] = hashlib.sha256(receipt.content).hexdigest()[:16]
+            args["receipt_bytes"] = len(receipt.content)
+        return args
+
     # ---------- public ----------
 
     def record_login(self, *, caller_id: str, ok: bool, detail: str = "") -> None:
@@ -353,7 +366,10 @@ class AgentService:
         except GovernedError as exc:
             self._audit(
                 "agent_chat_turn",
-                {"message": (message or "")[:2000], "thread_slug": thread_slug},
+                {
+                    **self._audit_message_args(message, receipt),
+                    "thread_slug": thread_slug,
+                },
                 caller_id=caller,
                 decision="DENY",
                 status="BLOCKED",
@@ -388,7 +404,7 @@ class AgentService:
         except GovernedError as exc:
             self._audit(
                 "agent_chat_turn",
-                {"message": human_text[:2000]},
+                self._audit_message_args(message, receipt),
                 caller_id=caller,
                 decision="ALLOW",
                 status="ERROR",
@@ -399,7 +415,7 @@ class AgentService:
         except Exception as exc:
             self._audit(
                 "agent_chat_turn",
-                {"message": human_text[:2000]},
+                self._audit_message_args(message, receipt),
                 caller_id=caller,
                 decision="ALLOW",
                 status="ERROR",
@@ -413,7 +429,7 @@ class AgentService:
             self._audit(
                 "agent_chat_turn",
                 {
-                    "message": (message or "")[:2000],
+                    **self._audit_message_args(message, receipt),
                     "result": "pending_confirm",
                     "tool": pending[0].get("tool"),
                     "confirm_id": pending[0].get("confirm_id"),
@@ -434,7 +450,7 @@ class AgentService:
         self._audit(
             "agent_chat_turn",
             {
-                "message": (message or "")[:2000],
+                **self._audit_message_args(message, receipt),
                 "reply_preview": text[:200],
                 "abstained": recorder.abstained,
                 "tool_calls": recorder.tool_calls,
@@ -458,8 +474,13 @@ class AgentService:
         decision: str,
         *,
         thread_slug: str = "default",
+        confirm_id: str | None = None,
     ) -> ChatTurnResult:
-        """Xac nhan/tu choi lenh ghi dang cho: approve -> ghi that, reject -> huy."""
+        """Xac nhan/tu choi lenh ghi dang cho: approve -> ghi that, reject -> huy.
+
+        `confirm_id` (neu client gui) PHAI khop voi lenh dang cho trong
+        checkpoint - lech thi tu choi, khong approve nham the xac nhan khac.
+        """
         started = time.monotonic()
         caller = session.caller_id
         graph, recorder, thread_id = self._build_turn(session, thread_slug)
@@ -471,6 +492,26 @@ class AgentService:
             )
         payload = pending[0]
         tool_name = str(payload.get("tool") or "?")
+
+        if confirm_id is not None and confirm_id != payload.get("confirm_id"):
+            self._audit(
+                "agent_confirm",
+                {
+                    "tool": tool_name,
+                    "decision": decision,
+                    "confirm_id_mismatch": True,
+                },
+                caller_id=caller,
+                decision="DENY",
+                status="BLOCKED",
+                started=started,
+                deny_reason="confirm_id khong khop lenh dang cho",
+            )
+            return ChatTurnResult(
+                kind="error",
+                text="confirm_id khong khop voi lenh dang cho xac nhan - tu choi.",
+                thread_id=thread_id,
+            )
 
         expired = False
         try:
@@ -488,7 +529,16 @@ class AgentService:
                 started=started,
                 deny_reason="confirm het han - khong ghi",
             )
-            graph.invoke(Command(resume={"decision": "reject", "reason": "expired"}), config)
+            graph.invoke(
+                Command(
+                    resume={
+                        "decision": "reject",
+                        "reason": "expired",
+                        "confirm_id": payload.get("confirm_id"),
+                    }
+                ),
+                config,
+            )
             return ChatTurnResult(
                 kind="answer",
                 text="Lenh xac nhan da het han - giao dich KHONG duoc ghi.",
@@ -507,7 +557,15 @@ class AgentService:
             status="SUCCESS",
             started=started,
         )
-        result = graph.invoke(Command(resume={"decision": "approve" if approved else "reject"}), config)
+        result = graph.invoke(
+            Command(
+                resume={
+                    "decision": "approve" if approved else "reject",
+                    "confirm_id": payload.get("confirm_id"),
+                }
+            ),
+            config,
+        )
 
         pending = self._pending_interrupts(graph, config)
         if pending:

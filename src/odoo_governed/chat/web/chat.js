@@ -178,9 +178,14 @@
   });
 
   function sendConfirm(decision) {
+    var cid = (state.pending && state.pending.confirm_id) || "";
     api("/chat/api/confirm", {
       method: "POST",
-      body: JSON.stringify({ decision: decision, thread: state.thread })
+      body: JSON.stringify({
+        decision: decision,
+        confirm_id: cid,
+        thread: state.thread
+      })
     })
       .then(function (res) {
         if (res.body.ok) renderResult(res.body.data);
@@ -189,10 +194,10 @@
       .catch(function () { systemNote("Lỗi kết nối máy chủ"); });
   }
   document.getElementById("confirm-yes").addEventListener("click", function () {
-    showPending(null); sendConfirm("approve");
+    sendConfirm("approve"); showPending(null);
   });
   document.getElementById("confirm-no").addEventListener("click", function () {
-    showPending(null); sendConfirm("reject");
+    sendConfirm("reject"); showPending(null);
   });
 
   document.getElementById("logout-btn").addEventListener("click", function () {

@@ -155,11 +155,15 @@ class PfAddTransactionIn(_StrictIn):
     tx_date: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     note: str | None = Field(default=None, max_length=500)
     dry_run: bool = False
+    # Dedupe server-side: replay cung key tra ket qua cu (quick_add khong
+    # idempotent). Agent HITL dat = confirm_id; client tu dat cung duoc.
+    idempotency_key: str | None = Field(default=None, max_length=128)
 
 
 class PfSetBudgetIn(_StrictIn):
     limit_amount: float = Field(ge=0)
     dry_run: bool = False
+    idempotency_key: str | None = Field(default=None, max_length=128)
 
 
 @dataclass(frozen=True)

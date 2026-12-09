@@ -401,6 +401,7 @@ def build_server(
         tx_date: str | None = None,
         note: str | None = None,
         dry_run: bool = False,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """Them giao dich (income/expense/transfer) cua chinh user, co dry_run."""
         return _call(
@@ -415,6 +416,7 @@ def build_server(
                 "tx_date": tx_date,
                 "note": note,
                 "dry_run": dry_run,
+                "idempotency_key": idempotency_key,
             },
         )
 
@@ -423,12 +425,17 @@ def build_server(
         ctx: Context,
         limit_amount: float,
         dry_run: bool = False,
+        idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """Dat han muc chi thang cua chinh user, co dry_run."""
         return _call(
             ctx,
             "pf_set_budget",
-            {"limit_amount": limit_amount, "dry_run": dry_run},
+            {
+                "limit_amount": limit_amount,
+                "dry_run": dry_run,
+                "idempotency_key": idempotency_key,
+            },
         )
 
     @mcp.custom_route("/healthz", methods=["GET"])

@@ -323,9 +323,16 @@ def register_chat_routes(
         decision = str((body or {}).get("decision") or "")
         if decision not in ("approve", "reject"):
             return _error(ErrorCode.VALIDATION_ERROR, "decision phai la 'approve' hoac 'reject'", 400)
+        # confirm_id bat buoc: phai khop the xac nhan dang hien - tranh
+        # approve nham lenh khac.
+        confirm_id = str((body or {}).get("confirm_id") or "")
+        if not confirm_id:
+            return _error(ErrorCode.VALIDATION_ERROR, "thieu confirm_id", 400)
         slug = str((body or {}).get("thread") or "default")[:64]
         try:
-            result = await run_in_threadpool(service.confirm, session, decision, thread_slug=slug)
+            result = await run_in_threadpool(
+                service.confirm, session, decision, thread_slug=slug, confirm_id=confirm_id
+            )
             return _json({"ok": True, "data": _result_payload(result)})
         except GovernedError as exc:
             return _governed_error(exc)
