@@ -500,6 +500,8 @@ class AdminService:
             )
         if not extractor_model:
             raise GovernedError(ErrorCode.VALIDATION_ERROR, "extractor_model bat buoc")
+        if openrouter_api_key is not None and not isinstance(openrouter_api_key, str):
+            raise GovernedError(ErrorCode.VALIDATION_ERROR, "openrouter_api_key phai la chuoi")
 
         prev = resolve_egress_config(self._s, self._cfg_store)
         key_enc = prev.openrouter_key_enc

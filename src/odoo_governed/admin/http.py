@@ -16,12 +16,14 @@ import hmac
 import json
 import time
 from collections import deque
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 from mcp.server.fastmcp import FastMCP
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
@@ -80,11 +82,14 @@ _ERROR_STATUS = {
 class _LoginRateLimiter:
     """Sliding-window limiter in-memory cho POST /admin/api/login (per IP)."""
 
-    def __init__(self) -> None:
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._hits: dict[str, deque[float]] = {}
+        self._clock = clock
+        self._last_sweep = clock()
 
     def allow(self, ip: str) -> bool:
-        now = time.monotonic()
+        now = self._clock()
+        self._sweep(now)
         window = self._hits.setdefault(ip, deque())
         while window and now - window[0] >= _LOGIN_RATE_WINDOW_S:
             window.popleft()
@@ -92,6 +97,14 @@ class _LoginRateLimiter:
             return False
         window.append(now)
         return True
+
+    def _sweep(self, now: float) -> None:
+        """Don IP het hit trong window - tranh _hits phinh vo han."""
+        if now - self._last_sweep < _LOGIN_RATE_WINDOW_S:
+            return
+        self._last_sweep = now
+        for ip in [k for k, w in self._hits.items() if not w or now - w[-1] >= _LOGIN_RATE_WINDOW_S]:
+            del self._hits[ip]
 
 
 def _secure(resp: Response) -> Response:
@@ -155,17 +168,20 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
                 return None, _error("CSRF_FAILED", "Thieu/sai CSRF token", 403)
         return session, None
 
-    def _html(name: str) -> Response:
+    async def _html(name: str) -> Response:
         path = WEB_DIR / name
-        return _secure(Response(path.read_bytes(), media_type=_CONTENT_TYPES[".html"]))
+        data = await run_in_threadpool(path.read_bytes)
+        return _secure(Response(data, media_type=_CONTENT_TYPES[".html"]))
 
     # ---------- Pages ----------
 
     @mcp.custom_route("/admin/login", methods=["GET"], include_in_schema=False)
     async def admin_login_page(request: Request) -> Response:
+        if err := _reject_query_key(request):
+            return err
         if _session(request) is not None:
             return _secure(RedirectResponse("/admin/"))
-        return _html("login.html")
+        return await _html("login.html")
 
     @mcp.custom_route("/admin", methods=["GET"], include_in_schema=False)
     @mcp.custom_route("/admin/", methods=["GET"], include_in_schema=False)
@@ -174,10 +190,12 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
             return err
         if _session(request) is None:
             return _secure(RedirectResponse("/admin/login"))
-        return _html("index.html")
+        return await _html("index.html")
 
     @mcp.custom_route("/admin/static/{name}", methods=["GET"], include_in_schema=False)
     async def admin_static(request: Request) -> Response:
+        if err := _reject_query_key(request):
+            return err
         name = str(request.path_params["name"])
         if name not in static_files:
             return _error("NOT_FOUND", "asset khong ton tai", 404)
@@ -185,9 +203,10 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
         if name not in _PUBLIC_ASSETS and _session(request) is None:
             return _error(ErrorCode.AUTH_DENIED, "Chua dang nhap", 401)
         path = WEB_DIR / name
+        data = await run_in_threadpool(path.read_bytes)
         return _secure(
             Response(
-                path.read_bytes(),
+                data,
                 media_type=_CONTENT_TYPES.get(path.suffix, "application/octet-stream"),
             )
         )
@@ -213,10 +232,10 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
             body = {}
         presented = str((body or {}).get("api_key", ""))
         if not presented or not hmac.compare_digest(presented, settings.admin_api_key):
-            service.record_login(ok=False, detail="api key sai/thieu")
+            await run_in_threadpool(service.record_login, ok=False, detail="api key sai/thieu")
             return _error(ErrorCode.AUTH_DENIED, "API key khong dung", 401)
         token, payload = issue_session(settings.admin_api_key, ttl_s=settings.admin_session_ttl_s)
-        service.record_login(ok=True)
+        await run_in_threadpool(service.record_login, ok=True)
         resp = _json(
             {
                 "ok": True,
@@ -241,7 +260,7 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
         _s, err = _guard(request)
         if err:
             return err
-        service.record_logout()
+        await run_in_threadpool(service.record_logout)
         resp = _json({"ok": True})
         resp.delete_cookie(SESSION_COOKIE, path="/admin")
         return resp
@@ -267,7 +286,7 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
         _s, err = _guard(request)
         if err:
             return err
-        return _json({"ok": True, "data": service.overview()})
+        return _json({"ok": True, "data": await run_in_threadpool(service.overview)})
 
     @mcp.custom_route("/admin/api/killswitch", methods=["POST"], include_in_schema=False)
     async def api_killswitch(request: Request) -> Response:
@@ -276,7 +295,8 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
             return err
         try:
             body = await request.json()
-            result = service.set_killswitch(
+            result = await run_in_threadpool(
+                service.set_killswitch,
                 flag_key=str(body.get("flag_key", "")),
                 is_enabled=bool(body.get("is_enabled")),
                 reason=str(body.get("reason", "")),
@@ -291,7 +311,7 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
         if err:
             return err
         try:
-            return _json({"ok": True, "data": service.sandbox_reset()})
+            return _json({"ok": True, "data": await run_in_threadpool(service.sandbox_reset)})
         except GovernedError as exc:
             return _governed_error(exc)
 
@@ -316,7 +336,7 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
                 limit=min(int(qp.get("limit", "200")), 500),
                 offset=max(int(qp.get("offset", "0")), 0),
             )
-            return _json({"ok": True, "data": service.list_audit(filters)})
+            return _json({"ok": True, "data": await run_in_threadpool(service.list_audit, filters)})
         except GovernedError as exc:
             return _governed_error(exc)
         except ValueError:
@@ -331,7 +351,7 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
             body = await request.json()
             ts_from = parse_iso_utc(str(body.get("from", "")))
             ts_to = parse_iso_utc(str(body.get("to", "")))
-            result = service.export_audit(ts_from=ts_from, ts_to=ts_to)
+            result = await run_in_threadpool(service.export_audit, ts_from=ts_from, ts_to=ts_to)
         except GovernedError as exc:
             return _governed_error(exc)
         resp = Response(
@@ -349,7 +369,7 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
         _s, err = _guard(request)
         if err:
             return err
-        return _json({"ok": True, "data": service.list_keys()})
+        return _json({"ok": True, "data": await run_in_threadpool(service.list_keys)})
 
     @mcp.custom_route("/admin/api/keys", methods=["POST"], include_in_schema=False)
     async def api_keys_create(request: Request) -> Response:
@@ -360,7 +380,8 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
             body = await request.json()
             expires_raw = body.get("expires_at")
             expires_at = parse_iso_utc(str(expires_raw)) if expires_raw else None
-            result = service.create_key(
+            result = await run_in_threadpool(
+                service.create_key,
                 caller_id=str(body.get("caller_id", "")),
                 caller_role=str(body.get("caller_role", "")),
                 expires_at=expires_at,
@@ -379,7 +400,8 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
         except ValueError:
             body = {}
         try:
-            result = service.revoke_key(
+            result = await run_in_threadpool(
+                service.revoke_key,
                 key_id=str(request.path_params["key_id"]),
                 reason=str((body or {}).get("reason", "")),
             )
@@ -392,7 +414,7 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
         _s, err = _guard(request)
         if err:
             return err
-        return _json({"ok": True, "data": service.get_egress_config()})
+        return _json({"ok": True, "data": await run_in_threadpool(service.get_egress_config)})
 
     @mcp.custom_route("/admin/api/egress-config", methods=["PUT"], include_in_schema=False)
     async def api_egress_put(request: Request) -> Response:
@@ -401,10 +423,19 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
             return err
         try:
             body = await request.json()
-            result = service.put_egress_config(
+            key_raw = body.get("openrouter_api_key")
+            if key_raw is not None and not isinstance(key_raw, str):
+                return _error(
+                    ErrorCode.VALIDATION_ERROR,
+                    "openrouter_api_key phai la chuoi",
+                    400,
+                )
+            openrouter_key = key_raw or None
+            result = await run_in_threadpool(
+                service.put_egress_config,
                 data_egress_policy=str(body.get("data_egress_policy", "")),
                 extractor_model=str(body.get("extractor_model", "")),
-                openrouter_api_key=body.get("openrouter_api_key") or None,
+                openrouter_api_key=openrouter_key,
             )
             return _json({"ok": True, "data": result})
         except GovernedError as exc:
@@ -416,7 +447,7 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
         if err:
             return err
         try:
-            return _json({"ok": True, "data": service.test_zdr()})
+            return _json({"ok": True, "data": await run_in_threadpool(service.test_zdr)})
         except GovernedError as exc:
             return _governed_error(exc)
 
@@ -425,4 +456,4 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
         _s, err = _guard(request)
         if err:
             return err
-        return _json({"ok": True, "data": service.policy_preview()})
+        return _json({"ok": True, "data": await run_in_threadpool(service.policy_preview)})

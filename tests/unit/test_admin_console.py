@@ -8,8 +8,10 @@ sandbox reset fail-closed, va audit per-op voi tool_tier=admin_control.
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import json
+import threading
 import time
 from datetime import UTC, datetime
 
@@ -212,6 +214,11 @@ def test_api_key_via_url_query_rejected(admin_env) -> None:
         assert r.status_code == 400
         r = cli.client.get(f"/admin/api/keys?key={ADMIN_KEY}")
         assert r.status_code == 400
+        # Trang login + static asset cung cam key qua query
+        r = cli.client.get(f"/admin/login?api_key={ADMIN_KEY}")
+        assert r.status_code == 400
+        r = cli.client.get(f"/admin/static/admin.css?key={ADMIN_KEY}")
+        assert r.status_code == 400
 
 
 def test_csrf_required_on_mutations(admin_env) -> None:
@@ -246,6 +253,20 @@ def test_login_rate_limited(admin_env) -> None:
         codes = [cli.client.post("/admin/api/login", json={"api_key": "nope"}).status_code for _ in range(6)]
         assert codes.count(401) >= 5
         assert 429 in codes
+
+
+def test_login_rate_limiter_sweeps_stale_ips() -> None:
+    """_hits phai duoc don - IP cu khong tich luy vo han."""
+    from odoo_governed.admin.http import _LOGIN_RATE_WINDOW_S, _LoginRateLimiter
+
+    now = [1000.0]
+    limiter = _LoginRateLimiter(clock=lambda: now[0])
+    for i in range(20):
+        assert limiter.allow(f"10.0.0.{i}")
+    assert len(limiter._hits) == 20
+    now[0] += _LOGIN_RATE_WINDOW_S + 1
+    assert limiter.allow("10.1.0.1")
+    assert len(limiter._hits) == 1
 
 
 # =====================================================================
@@ -373,6 +394,23 @@ def test_key_create_rejects_bad_role_and_caller(admin_env) -> None:
         assert cli.post("/admin/api/keys", {"caller_id": "BAD ID", "caller_role": "sales"}).status_code == 400
 
 
+def test_key_revoke_invalid_id_400(admin_env) -> None:
+    _s, _rt, _svc, _st, cli = admin_env
+    with cli.client:
+        assert cli.login().status_code == 200
+        r = cli.post("/admin/api/keys/not-a-uuid/revoke", {"reason": "bogus id"})
+        assert r.status_code == 400
+
+
+def test_pg_revoke_invalid_uuid_false_no_connect() -> None:
+    """PostgresKeyStore tu choi key_id khong phai UUID truoc khi mo ket noi
+    (key_id la cot UUID - string bat ky gay InvalidTextRepresentation -> 500)."""
+    from odoo_governed.store.pg import PostgresKeyStore
+
+    store = PostgresKeyStore("postgresql://invalid-host:1/db")
+    assert store.revoke_key("not-a-uuid") is False
+
+
 # =====================================================================
 # egress config
 # =====================================================================
@@ -417,6 +455,23 @@ def test_egress_put_fail_closed_without_master_key(admin_env) -> None:
         assert "MASTER_KEY" in r.json()["error"]["message"]
         # Khong luu gi khi fail-closed
         assert egress_store.get("sandbox") is None
+
+
+def test_egress_put_nonstring_openrouter_key_400(admin_env) -> None:
+    """openrouter_api_key khong phai chuoi -> 400 (khong de encrypt no 500)."""
+    _s, _rt, _svc, _st, cli = admin_env
+    with cli.client:
+        assert cli.login().status_code == 200
+        for bad in (12345, {"k": "v"}, ["sk-or-v1"]):
+            r = cli.put(
+                "/admin/api/egress-config",
+                {
+                    "data_egress_policy": "cloud_zdr",
+                    "extractor_model": "anthropic/claude-sonnet-4",
+                    "openrouter_api_key": bad,
+                },
+            )
+            assert r.status_code == 400, bad
 
 
 def test_egress_put_encrypts_and_precedence() -> None:
@@ -677,3 +732,63 @@ def test_admin_ops_redact_args(admin_env) -> None:
     for e in rt.audit_store.entries:
         if e.tool_name == "egress_config_update":
             assert "shouldneveleak" not in json.dumps(e.sanitized_args)
+
+
+# =====================================================================
+# event-loop offload (blocking call khong treo /healthz)
+# =====================================================================
+
+
+async def test_healthz_answers_during_blocking_admin_call() -> None:
+    """Admin handler phai offload blocking work sang threadpool: trong khi
+    sandbox_reset con dang chay (blocking), /healthz van tra loi ngay."""
+    settings = _settings()
+    rt = _runtime(settings)
+    started = threading.Event()
+    release = threading.Event()
+
+    def slow_reset(_s: Settings, _env: str | None) -> int:
+        started.set()
+        release.wait(timeout=10)
+        return 0
+
+    service = AdminService(
+        settings=settings,
+        flag_store=rt.flag_store,
+        audit_logger=rt.audit_logger,
+        audit_reader=rt.audit_reader,
+        key_store=rt.key_store,
+        egress_config_store=rt.egress_config_store,
+        killswitch=rt.killswitch,
+        egress=rt.egress,
+        adapter=rt.adapter,
+        policy=rt.policy,
+        reset_fn=slow_reset,
+    )
+    mcp = build_server(settings, rt.kernel, admin=service)
+    app = mcp.streamable_http_app()
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        r = await client.post("/admin/api/login", json={"api_key": ADMIN_KEY})
+        assert r.status_code == 200
+        csrf = r.json()["csrf"]
+        reset_task = asyncio.create_task(
+            client.post(
+                "/admin/api/sandbox/reset",
+                json={},
+                headers={"x-ogov-csrf": csrf},
+            )
+        )
+        deadline = time.monotonic() + 5
+        while not started.is_set() and time.monotonic() < deadline:
+            await asyncio.sleep(0.01)
+        assert started.is_set(), "sandbox_reset chua bat dau"
+        # Blocking call dang giu worker thread - event loop phai con tu do.
+        health = await asyncio.wait_for(client.get("/healthz"), timeout=5)
+        assert health.status_code == 200
+        assert health.json()["status"] == "ok"
+        release.set()
+        r = await asyncio.wait_for(reset_task, timeout=5)
+        assert r.status_code == 200
+        assert r.json()["data"]["ok"] is True
