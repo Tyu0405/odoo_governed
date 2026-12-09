@@ -246,7 +246,7 @@ def cmd_ingest(args: argparse.Namespace) -> int:
             FakeOdooTransport(fixtures or {}, db=settings.expected_odoo_db or "odoo_sandbox")
         )
 
-    api_key = settings.admin_api_key or settings.mcp_stdio_api_key
+    api_key = settings.admin_api_key.get_secret_value() or settings.mcp_stdio_api_key
     if not api_key:
         print("Can ADMIN_API_KEY hoac MCP_STDIO_API_KEY de goi kernel", file=sys.stderr)
         return 2

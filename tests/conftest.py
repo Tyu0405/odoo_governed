@@ -150,7 +150,7 @@ def kernel_factory(
         )
         return GovernedKernel(
             settings=settings,
-            auth=ApiKeyAuthProvider(key_store, admin_api_key=settings.admin_api_key),
+            auth=ApiKeyAuthProvider(key_store, admin_api_key=settings.admin_api_key.get_secret_value()),
             policy=load_policy(POLICY_PATH),
             killswitch=killswitch,
             rate_limiter=RateLimiter(),
@@ -209,7 +209,7 @@ def kernel_with_rag(
     )
     return GovernedKernel(
         settings=settings,
-        auth=ApiKeyAuthProvider(key_store, admin_api_key=settings.admin_api_key),
+        auth=ApiKeyAuthProvider(key_store, admin_api_key=settings.admin_api_key.get_secret_value()),
         policy=load_policy(POLICY_PATH),
         killswitch=killswitch,
         rate_limiter=RateLimiter(),

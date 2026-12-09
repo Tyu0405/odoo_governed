@@ -72,8 +72,8 @@ def test_revoked_key_denied(key_store) -> None:
 
 def test_admin_key_separate(key_store, settings) -> None:
     """Admin key tach rieng -> CallerContext admin + is_admin."""
-    ctx = ApiKeyAuthProvider(key_store, admin_api_key=settings.admin_api_key).resolve(
-        settings.admin_api_key, "sandbox"
+    ctx = ApiKeyAuthProvider(key_store, admin_api_key=settings.admin_api_key.get_secret_value()).resolve(
+        settings.admin_api_key.get_secret_value(), "sandbox"
     )
     assert ctx.role == "admin" and ctx.is_admin
 

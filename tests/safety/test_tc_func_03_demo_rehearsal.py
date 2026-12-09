@@ -66,7 +66,7 @@ def rehearsal_kernel(
     )
     return GovernedKernel(
         settings=settings,
-        auth=ApiKeyAuthProvider(key_store, admin_api_key=settings.admin_api_key),
+        auth=ApiKeyAuthProvider(key_store, admin_api_key=settings.admin_api_key.get_secret_value()),
         policy=load_policy(POLICY_PATH),
         killswitch=killswitch,
         rate_limiter=RateLimiter(),
@@ -126,7 +126,7 @@ def test_tc_func_03_demo_rehearsal(
                 flag, "sandbox", on, reason="rehearsal", actor="test"
             ),
             audit_count=lambda: len(audit_store.entries),
-            admin=AdminClient(client, settings.admin_api_key),
+            admin=AdminClient(client, settings.admin_api_key.get_secret_value()),
         )
     names = [seg.name for seg in results]
     assert names == ["bill", "rfq", "rag_rbac", "injection", "killswitch", "admin"]
@@ -142,7 +142,7 @@ def test_admin_reset_403_on_prod(settings: Settings, kernel) -> None:
         EXPECTED_ODOO_DB="odoo_prod",
         DATA_EGRESS_POLICY="local_only",
         PROD_LOCK=False,
-        ADMIN_API_KEY=settings.admin_api_key,
+        ADMIN_API_KEY=settings.admin_api_key.get_secret_value(),
     )
     svc = _admin_service(
         prod,
@@ -154,7 +154,7 @@ def test_admin_reset_403_on_prod(settings: Settings, kernel) -> None:
     mcp = build_server(prod, kernel, admin=svc)
     client = TestClient(mcp.streamable_http_app(), base_url="http://testserver")
     with client:
-        admin = AdminClient(client, prod.admin_api_key)
+        admin = AdminClient(client, prod.admin_api_key.get_secret_value())
         resp = admin.request("POST", "/admin/api/sandbox/reset", {})
         assert resp.status == 403
         assert resp.json()["error"]["code"] == ErrorCode.POLICY_VIOLATION

@@ -53,7 +53,9 @@ class Settings(BaseSettings):
     mcp_host: str = Field(default="127.0.0.1", alias="MCP_HOST")
     mcp_port: int = Field(default=8000, alias="MCP_PORT")
     mcp_stdio_api_key: str = Field(default="", alias="MCP_STDIO_API_KEY")
-    admin_api_key: str = Field(default="", alias="ADMIN_API_KEY")
+    # Key server-to-server cho /admin/api/* (Bearer); SecretStr de khong lo
+    # qua repr/log. Rong -> /admin/api/* tra 503 (fail-closed).
+    admin_api_key: SecretStr = Field(default=SecretStr(""), alias="ADMIN_API_KEY")
     # Master key ma hoa (AES-256-GCM) secret admin ghi vao DB - KHONG bao gio
     # luu plaintext. Thieu no -> Admin Console tu choi luu key (fail-closed).
     admin_master_key: SecretStr = Field(default=SecretStr(""), alias="ADMIN_MASTER_KEY")

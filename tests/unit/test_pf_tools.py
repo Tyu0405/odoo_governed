@@ -234,7 +234,7 @@ def pf_kernel(
     )
     return GovernedKernel(
         settings=settings,
-        auth=ApiKeyAuthProvider(pf_key_store, admin_api_key=settings.admin_api_key),
+        auth=ApiKeyAuthProvider(pf_key_store, admin_api_key=settings.admin_api_key.get_secret_value()),
         policy=load_policy(POLICY_PATH),
         killswitch=killswitch,
         rate_limiter=RateLimiter(),

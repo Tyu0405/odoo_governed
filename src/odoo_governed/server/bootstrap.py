@@ -148,7 +148,7 @@ def build_runtime(
         allowed_hosts |= EGRESS_ALLOWED_HOSTS
     egress = EgressFilter(eff_policy, allowed_hosts=allowed_hosts)
     adapter = adapter or OdooAdapter(build_odoo_transport(settings))
-    auth = auth or ApiKeyAuthProvider(key_store, admin_api_key=settings.admin_api_key)
+    auth = auth or ApiKeyAuthProvider(key_store, admin_api_key=settings.admin_api_key.get_secret_value())
     policy = policy or load_policy(DEFAULT_POLICY_PATH)
 
     # RAG: chi kich hoat khi co Postgres store (pgvector). Provider di qua
