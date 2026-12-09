@@ -1,0 +1,20 @@
+{
+  "company_name": "Cong ty Demo Beta",
+  "contact_name": "Nguyen Van Demo",
+  "email": "contact2@demo-customer2.example.com",
+  "phone": "+84900000002",
+  "summary": "Bao gia 30 chuot khong day SKU-106, ngan sach du kien 12.000.000 VND.",
+  "requested_items": [
+    {
+      "sku_or_name": "SKU-106",
+      "quantity": 30,
+      "notes": null
+    }
+  ],
+  "requested_delivery_date": "2027-02-01",
+  "budget": 12000000,
+  "field_confidence": {
+    "company_name": 0.97,
+    "email": 0.99
+  }
+}

@@ -121,6 +121,9 @@ chạy trên CI kèm job Postgres/pgvector thật.
   tag không sửa/xóa được bởi svc.
 - `ir.attachment`/`mail.message`: svc chỉ create (message chỉ khi
   `partner_ids` rỗng = không gửi email).
+- Rate limit HTTP trên `/mcp` đếm theo IP client trong ASGI scope: chạy sau
+  reverse proxy thì mọi request cùng IP proxy — cần cấu hình trusted proxy /
+  `X-Forwarded-For` sau (chưa triển khai).
 
 ### Lộ trình ngắn
 
@@ -232,6 +235,27 @@ Nếu egress policy nghiêm ngặt tuyệt đối (kể cả tải model), dùng
 
 `demo seed` / `demo reset` bị khóa cứng: chỉ chạy khi `APP_ENV=sandbox`,
 `governed.env=sandbox` trên Odoo và không có `PROD_LOCK`.
+
+## Demo 10 phút
+
+Kịch bản 5 phân đoạn (Vendor Bill → Lead/Quotation → RAG+RBAC → injection →
+kill switch + audit) diễn tập tự động trên sandbox đang chạy — chi tiết từng
+bước trình diễn tay ở `sandbox/DEMO_10MIN.md`:
+
+```bash
+APP_ENV=sandbox DATABASE_URL=postgresql://odoo_gov:sandbox_only_change_me@127.0.0.1:5432/odoo_gov_sandbox \
+    uv run odoo-gov demo rehearse      # in PASS/FAIL từng phân đoạn
+```
+
+Bản in-memory chạy được trên CI (không cần Odoo thật):
+
+```bash
+uv run pytest tests/safety/test_tc_func_03_demo_rehearsal.py
+```
+
+Bộ chứng từ mẫu 100% giả lập nằm ở `sandbox/seed_data/documents/` (11 hóa
+đơn + 10 RFQ + 1 email injection), kết quả kỳ vọng mô tả trong
+`manifest.json` và được test bởi `tests/safety/test_tc_func_0*.py`.
 
 ### Audit export (lưu trữ lạnh)
 

@@ -8,7 +8,7 @@ name: odoo-gov-sandbox
 
 services:
   odoo:
-    image: odoo:19
+    image: odoo:19.0-20261123
     depends_on:
       odoo-db:
         condition: service_healthy
@@ -30,10 +30,12 @@ services:
       timeout: 6s
       start_period: 60s
       retries: 30
+    security_opt:
+      - no-new-privileges:true
     networks: [sandbox]
 
   odoo-db:
-    image: postgres:16-alpine
+    image: postgres:16.16-alpine3.24
     environment:
       POSTGRES_DB: odoo_sandbox
       POSTGRES_USER: odoo
@@ -45,13 +47,17 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     # Sau khi Odoo tao DB, can set marker env:
     #   UPDATE ir_config_parameter SET value='sandbox' WHERE key='governed.env'
     #   (hoac `odoo-gov demo seed` tu dong set).
     networks: [sandbox]
 
   gov-db:
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:0.8.7-pg16-trixie
     environment:
       POSTGRES_DB: odoo_gov_sandbox
       POSTGRES_USER: odoo_gov
@@ -66,6 +72,10 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     networks: [sandbox]
 
   mcp:
@@ -91,13 +101,21 @@ services:
       MCP_HOST: 0.0.0.0
       MCP_PORT: "8000"
       HF_HOME: /data/hf
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
     ports:
       - "127.0.0.1:${SANDBOX_MCP_PORT:-8000}:8000"
     volumes:
       - mcp-hf-cache:/data/hf
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz',timeout=3)"]
+      # Probe IP container (non-loopback) de bat duoc loi bind 127.0.0.1.
+      test: ["CMD", "python", "-c", "import socket,urllib.request;ip=socket.gethostbyname(socket.gethostname());urllib.request.urlopen(f'http://{ip}:8000/healthz',timeout=3)"]
       interval: 10s
       timeout: 5s
       start_period: 20s

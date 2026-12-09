@@ -54,6 +54,8 @@ class Settings(BaseSettings):
     # --- Guardrails ---
     rate_limit_tier0_rpm: int = Field(default=60, alias="RATE_LIMIT_TIER0_RPM")
     rate_limit_tier1_rpm: int = Field(default=15, alias="RATE_LIMIT_TIER1_RPM")
+    # Rate limit tho o transport HTTP (per client IP, chi endpoint /mcp).
+    http_rate_limit_rpm: int = Field(default=240, alias="HTTP_RATE_LIMIT_RPM")
     max_document_bytes: int = Field(default=15 * 1024 * 1024, alias="MAX_DOCUMENT_BYTES")
     high_value_threshold: float = Field(default=50_000_000.0, alias="HIGH_VALUE_THRESHOLD")
     kill_switch_cache_ttl: float = Field(default=2.0, alias="KILL_SWITCH_CACHE_TTL")

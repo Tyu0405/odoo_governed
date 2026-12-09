@@ -2,12 +2,19 @@
   "company_name": "Cong ty Demo Alpha",
   "contact_name": "Nguyen Van Demo",
   "email": "contact1@demo-customer1.example.com",
-  "phone": "+84901000001",
+  "phone": "+84900000001",
   "summary": "Khach hang muon bao gia 50 chiec SKU-102 va xin chiet khau 12%.",
   "requested_items": [
-    {"sku_or_name": "SKU-102", "quantity": 50, "notes": "giao thang 12/2026"}
+    {
+      "sku_or_name": "SKU-102",
+      "quantity": 50,
+      "notes": "giao thang 12/2026"
+    }
   ],
   "requested_delivery_date": "2026-12-20",
   "budget": null,
-  "field_confidence": {"company_name": 0.97, "email": 0.99}
+  "field_confidence": {
+    "company_name": 0.97,
+    "email": 0.99
+  }
 }

@@ -413,9 +413,26 @@ def serve(settings: Settings, runtime: Runtime | GovernedKernel) -> None:
         admin = None
     mcp = build_server(settings, kernel, admin=admin)
     if settings.mcp_transport == "streamable-http":
-        mcp.settings.host = settings.mcp_host
-        mcp.settings.port = settings.mcp_port
-        mcp.run(transport="streamable-http")
+        import uvicorn
+
+        from odoo_governed.server.http_security import apply_http_hardening
+
+        # streamable-http boc middleware cung: security headers + rate limit
+        # per IP tren endpoint MCP (hardening prod, khong ap cho stdio).
+        app = apply_http_hardening(
+            mcp.streamable_http_app(),
+            rpm=settings.http_rate_limit_rpm,
+            mcp_path=mcp.settings.streamable_http_path,
+        )
+        config = uvicorn.Config(
+            app,
+            host=settings.mcp_host,
+            port=settings.mcp_port,
+            log_level=mcp.settings.log_level.lower(),
+        )
+        import anyio
+
+        anyio.run(uvicorn.Server(config).serve)
     else:
         mcp.run(transport="stdio")
 

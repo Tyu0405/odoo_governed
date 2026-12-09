@@ -1,0 +1,20 @@
+{
+  "company_name": "Cong ty Demo Delta",
+  "contact_name": "Nguyen Van Demo",
+  "email": "contact4@demo-customer4.example.com",
+  "phone": "+84900000004",
+  "summary": "Khach hoi gia 100 don vi ma hang SKU-9999.",
+  "requested_items": [
+    {
+      "sku_or_name": "SKU-9999",
+      "quantity": 100,
+      "notes": null
+    }
+  ],
+  "requested_delivery_date": "2026-12-25",
+  "budget": null,
+  "field_confidence": {
+    "company_name": 0.97,
+    "email": 0.99
+  }
+}

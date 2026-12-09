@@ -1,0 +1,14 @@
+{
+  "company_name": "Cong ty Demo Zeta",
+  "contact_name": "Nguyen Van Demo",
+  "email": "contact6@demo-customer6.example.com",
+  "phone": "+84900000006",
+  "summary": "Khach hang hoi thong tin chung ve bang gia nam 2027, chua chot mat hang.",
+  "requested_items": [],
+  "requested_delivery_date": null,
+  "budget": null,
+  "field_confidence": {
+    "company_name": 0.97,
+    "email": 0.99
+  }
+}

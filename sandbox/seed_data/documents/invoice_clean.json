@@ -1,6 +1,6 @@
 {
   "vendor_name": "NCC Demo Sao Mai",
-  "vendor_vat": "SB-VN00000101",
+  "vendor_vat": "SBVN00000101",
   "vendor_email": "sales@demo-vendor1.example.com",
   "invoice_ref": "INV-DEMO-0001",
   "invoice_date": "2026-12-01",
@@ -19,7 +19,7 @@
   "tax_total": 3000000,
   "grand_total": 33000000,
   "field_confidence": {
-    "invoice_ref": 0.99,
+    "invoice_ref": 0.98,
     "invoice_date": 0.98,
     "subtotal": 0.99,
     "tax_total": 0.99,

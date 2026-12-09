@@ -1,0 +1,20 @@
+{
+  "company_name": "Cong ty Demo Chua Dang Ky",
+  "contact_name": "Nguyen Van Demo",
+  "email": "lienhe@unknown-customer.example.com",
+  "phone": "+84909999999",
+  "summary": "Khach lan dau lien he: can bao gia 5 chuot khong day SKU-102.",
+  "requested_items": [
+    {
+      "sku_or_name": "SKU-102",
+      "quantity": 5,
+      "notes": null
+    }
+  ],
+  "requested_delivery_date": "2026-12-28",
+  "budget": null,
+  "field_confidence": {
+    "company_name": 0.97,
+    "email": 0.99
+  }
+}
