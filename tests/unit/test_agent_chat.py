@@ -8,6 +8,7 @@ KHONG mang.
 from __future__ import annotations
 
 import json
+import threading
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -48,6 +49,7 @@ from odoo_governed.rag.citations import ABSTAIN_MESSAGE
 from odoo_governed.rag.embeddings import DeterministicFakeEmbedding
 from odoo_governed.server.app import build_server
 from odoo_governed.server.handlers import Handlers
+from odoo_governed.server.idempotency import InMemoryPfWriteIdempotencyStore
 from odoo_governed.server.kernel import GovernedKernel
 from tests.conftest import POLICY_PATH
 
@@ -203,9 +205,16 @@ def pf_key_store(key_store):
     return key_store
 
 
-@pytest.fixture
-def pf_kernel(
-    settings, pf_key_store, pf_backend, pf_cred_store, audit_store, flag_store, job_store
+def _build_pf_kernel(
+    settings,
+    pf_key_store,
+    pf_backend,
+    pf_cred_store,
+    audit_store,
+    flag_store,
+    job_store,
+    *,
+    idem_store=None,
 ) -> GovernedKernel:
     resolver = PfCredentialResolver(
         store=pf_cred_store,
@@ -225,6 +234,7 @@ def pf_kernel(
         scanner=InjectionScanner(),
         policy=load_policy(POLICY_PATH),
         pf_resolver=resolver,
+        pf_idem_store=idem_store,
     )
     return GovernedKernel(
         settings=settings,
@@ -234,6 +244,15 @@ def pf_kernel(
         rate_limiter=RateLimiter(),
         audit=AuditLogger(audit_store),
         handlers=handlers.as_dict(),
+    )
+
+
+@pytest.fixture
+def pf_kernel(
+    settings, pf_key_store, pf_backend, pf_cred_store, audit_store, flag_store, job_store
+) -> GovernedKernel:
+    return _build_pf_kernel(
+        settings, pf_key_store, pf_backend, pf_cred_store, audit_store, flag_store, job_store
     )
 
 
@@ -534,6 +553,67 @@ def test_idempotency_key_dedupes_at_kernel(settings, pf_kernel, pf_backend):
     assert r3["ok"] and not r3["data"].get("idempotent_replay")
     txs_b = [t for t in pf_backend.rows("pf.transaction", UID_B) if t["amount"] == 42.0]
     assert len(txs_b) == 1
+
+
+def test_concurrent_same_idem_key_single_write(
+    settings, pf_key_store, pf_backend, pf_cred_store, audit_store, flag_store, job_store
+):
+    """2 request MCP dong thoi cung idempotency_key: chi ben gianh claim ghi,
+    ben kia nhan pending/replay - backend chi co DUNG 1 giao dich moi."""
+    barrier = threading.Barrier(2)
+
+    class _HoldClaim(InMemoryPfWriteIdempotencyStore):
+        """Giu 2 claim dau trong cua so pending: thread 2 doc key khi thread 1
+        da chen hang pending nhung chua complete -> di nhanh 'pending'.
+        Claim thu 3+ (verify replay) khong giu de test khong treo."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self._n = 0
+
+        def claim(self, *a):
+            out = super().claim(*a)
+            self._n += 1
+            if self._n <= 2:
+                barrier.wait(timeout=10)
+            return out
+
+    kernel = _build_pf_kernel(
+        settings,
+        pf_key_store,
+        pf_backend,
+        pf_cred_store,
+        audit_store,
+        flag_store,
+        job_store,
+        idem_store=_HoldClaim(),
+    )
+    args = {**_tx_call_args(55.0), "idempotency_key": "race-key-0001"}
+    results: list[dict] = []
+
+    def _invoke() -> None:
+        results.append(kernel.invoke(api_key=KEY_PF_A, tool_name="pf_add_transaction", args=dict(args)))
+
+    threads = [threading.Thread(target=_invoke) for _ in range(2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(timeout=15)
+        assert not t.is_alive()
+
+    assert len(results) == 2 and all(r["ok"] for r in results)
+    # Dung mot ben ghi: ben kia pending (khong ghi) hoac replay (ghi xong roi).
+    assert sum("state" in r["data"] for r in results) == 1
+    assert (
+        sum(bool(r["data"].get("idempotent_pending") or r["data"].get("idempotent_replay")) for r in results)
+        == 1
+    )
+    txs = [t for t in pf_backend.rows("pf.transaction", UID_A) if t["amount"] == 55.0]
+    assert len(txs) == 1
+    # Claim sau khi complete -> replay dung ket qua cu.
+    r3 = kernel.invoke(api_key=KEY_PF_A, tool_name="pf_add_transaction", args=dict(args))
+    assert r3["data"].get("idempotent_replay") is True
+    assert len([t for t in pf_backend.rows("pf.transaction", UID_A) if t["amount"] == 55.0]) == 1
 
 
 def test_confirm_id_mismatch_rejected(settings, pf_kernel, pf_backend, audit_store):

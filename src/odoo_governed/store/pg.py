@@ -19,6 +19,7 @@ from odoo_governed.errors import ErrorCode, GovernedError
 from odoo_governed.policy.killswitch import FlagState
 from odoo_governed.rag.retrieval import FTS_SQL, VECTOR_SQL, RetrievedChunk
 from odoo_governed.rag.store import ChunkInsert, ChunkRow, RagDocMeta, RagDocRecord
+from odoo_governed.server.idempotency import PfWriteClaim
 from odoo_governed.server.jobs import IngestionJob, JobConflictError
 
 # Cot embedding trong migrations/0001_init.sql la vector(1024) - moi embedder
@@ -1042,10 +1043,42 @@ class PostgresChatSessionStore:
 
 
 class PostgresPfIdempotencyStore:
-    """Store `pf_write_idempotency` (migration 0006) - dedupe lenh ghi pf_*."""
+    """Store `pf_write_idempotency` (migration 0006) - dedupe lenh ghi pf_*.
+
+    Claim-first: `claim()` INSERT hang pending (result NULL) bang ON CONFLICT
+    DO NOTHING - Postgres cho insert thu hai toi khi insert thu nhat commit,
+    nen dung mot ben gianh duoc key. Ben do ghi that roi `complete()` UPDATE
+    result. Ben thua doc lai: result non-NULL -> replay, NULL -> dang xu ly.
+    """
 
     def __init__(self, conninfo: str) -> None:
         self._conninfo = conninfo
+
+    def claim(self, env: str, scope: str, tool_name: str, key: str) -> PfWriteClaim:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO pf_write_idempotency (env, scope, tool_name, idem_key) "
+                "VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                (env, scope, tool_name, key),
+            )
+            if cur.rowcount:
+                return PfWriteClaim("claimed")
+            cur.execute(
+                "SELECT result FROM pf_write_idempotency "
+                "WHERE env = %s AND scope = %s AND tool_name = %s AND idem_key = %s",
+                (env, scope, tool_name, key),
+            )
+            r = cur.fetchone()
+        result = dict(r[0]) if r and r[0] is not None else None
+        return PfWriteClaim("pending") if result is None else PfWriteClaim("replay", result)
+
+    def complete(self, env: str, scope: str, tool_name: str, key: str, result: Any) -> None:
+        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
+            cur.execute(
+                "UPDATE pf_write_idempotency SET result = %s "
+                "WHERE env = %s AND scope = %s AND tool_name = %s AND idem_key = %s",
+                (json.dumps(result, default=str), env, scope, tool_name, key),
+            )
 
     def get(self, env: str, scope: str, tool_name: str, key: str) -> Any:
         with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
@@ -1055,12 +1088,4 @@ class PostgresPfIdempotencyStore:
                 (env, scope, tool_name, key),
             )
             r = cur.fetchone()
-        return dict(r[0]) if r else None
-
-    def put(self, env: str, scope: str, tool_name: str, key: str, result: Any) -> None:
-        with psycopg.connect(self._conninfo) as conn, conn.cursor() as cur:
-            cur.execute(
-                "INSERT INTO pf_write_idempotency (env, scope, tool_name, idem_key, result) "
-                "VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
-                (env, scope, tool_name, key, json.dumps(result, default=str)),
-            )
+        return dict(r[0]) if r and r[0] is not None else None
