@@ -236,7 +236,7 @@ class Handlers:
                 "expected_odoo_db": self._s.expected_odoo_db,
                 "data_egress_policy": self._s.data_egress_policy,
                 "active_flags": [f.flag_key for f in flags],
-                "egress_provider": self._egress.check_provider(""),
+                "egress_provider": self._egress.check_provider(getattr(self._extractor, "provider_name", "")),
                 "audit_stats_24h": stats,
             }
         )

@@ -84,7 +84,12 @@ xanh. Theo module trong `src/odoo_governed/`:
   nhan quyền chỉ đọc từ header/sidecar — `sop` không khai báo mặc định
   public, doc_type khác fail-closed `restricted` cho finance/admin).
 - `extract/` — schema `VendorBillExtraction`/`RfqExtraction` (Pydantic strict),
-  math check theo currency, scanner chống prompt injection.
+  math check theo currency, scanner chống prompt injection, `FakeExtractor`
+  (fixture, mặc định) + `OpenRouterExtractor` (`EXTRACTOR_PROVIDER=openrouter`:
+  OpenAI-compatible `/chat/completions`, ZDR ép cứng `zdr+data_collection=deny`,
+  PDF/ảnh/text qua data-URI, `<untrusted_document>` framing, redact trước khi
+  gửi, response validate lại bằng Pydantic strict; mọi outbound qua
+  `EgressFilter`, audit ghi `egress_provider=openrouter:<model>`).
 - `egress/` — `EgressFilter` thi hành `DATA_EGRESS_POLICY`.
 - `store/`, `db/` — Postgres stores (psycopg 3) + runner `migrations/*.sql`.
 - `cli/` — `odoo-gov`: `migrate`, `serve`, `keys`, `killswitch`, `demo`,
@@ -100,10 +105,9 @@ chạy trên CI kèm job Postgres/pgvector thật.
 
 ### Chưa làm / còn là stub
 
-- **Extractor LLM thật chưa chọn**: hiện chỉ có `FakeExtractor` đọc fixture;
-  `extract_and_create_draft_*` dùng được trong demo với file JSON theo schema;
-  embedding cloud (`cloud:<vendor>:<model>`) chỉ đi qua `EgressFilter`, chưa
-  triển khai gọi thật.
+- **Extractor LLM**: đã có `OpenRouterExtractor` (ZDR cứng, egress-aware);
+  mặc định vẫn là `FakeExtractor` đọc fixture cho sandbox/CI. Embedding cloud
+  (`cloud:<vendor>:<model>`) chỉ đi qua `EgressFilter`, chưa triển khai gọi thật.
 - `LegacyTransport` (Odoo 17/18 XML-RPC) chỉ là placeholder.
 
 ### Ghi chú bảo mật (đã kiểm chứng trên Odoo 19)
@@ -123,8 +127,8 @@ chạy trên CI kèm job Postgres/pgvector thật.
 - **Phase 1:** Odoo 19 JSON-2 thật trong sandbox + addon least-privilege +
   `demo seed/reset` ghi dữ liệu thật + pipeline RAG + ingestion end-to-end
   trên pgvector — xong cả hai phần, còn ghép lại vào một demo chung.
-- **Phase 2:** chọn & tích hợp LLM extractor (tôn trọng `DATA_EGRESS_POLICY`),
-  audit export/archive, chuẩn bị deploy prod.
+- **Phase 2:** LLM extractor qua OpenRouter ZDR (xong phần lõi), audit
+  export/archive, chuẩn bị deploy prod.
 - **Phase 3+:** hardening cho production, mở rộng transport cho phiên bản Odoo
   cũ nếu cần.
 

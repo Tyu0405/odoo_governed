@@ -27,6 +27,7 @@ LLM_CLOUD_DOMAINS: frozenset[str] = frozenset(
         "api.groq.com",
         "api.perplexity.ai",
         "api.deepseek.com",
+        "openrouter.ai",
     }
 )
 
@@ -51,6 +52,10 @@ class EgressFilter:
     def assert_allowed(self, url: str, *, provider: str = "") -> None:
         """Raise EgressBlocked neu URL bi cam boi policy hien hanh."""
         host = self._host_of(url)
+        if self.policy == "local_only" and self.is_llm_domain(url):
+            # local_only chan cung 100% outbound toi LLM/embedding cloud -
+            # ke ca khi domain bi them nham vao allowlist (TC-SEC-11).
+            raise EgressBlocked(url, self.policy)
         if host in self._allowed_hosts:
             return
         if self.policy == "local_only":

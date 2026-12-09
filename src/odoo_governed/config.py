@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 EnvName = Literal["prod", "sandbox"]
 EgressPolicy = Literal["local_only", "cloud_zdr"]
+ExtractorProvider = Literal["fake", "openrouter"]
 
 
 class Settings(BaseSettings):
@@ -56,6 +57,12 @@ class Settings(BaseSettings):
     # chung) thi request sau duoc reclaim nguyen tu (NFR-02).
     job_stale_processing_s: float = Field(default=300.0, alias="JOB_STALE_PROCESSING_S")
 
+    # --- LLM extractor (Phase 2) ---
+    extractor_provider: ExtractorProvider = Field(default="fake", alias="EXTRACTOR_PROVIDER")
+    openrouter_api_key: SecretStr = Field(default=SecretStr(""), alias="OPENROUTER_API_KEY")
+    extractor_base_url: str = Field(default="https://openrouter.ai/api/v1", alias="EXTRACTOR_BASE_URL")
+    extractor_model: str = Field(default="", alias="EXTRACTOR_MODEL")
+
     # --- RAG ---
     rag_min_similarity: float = Field(default=0.35, alias="RAG_MIN_SIMILARITY")
     embedding_dim: int = Field(default=1024, alias="EMBEDDING_DIM")
@@ -69,6 +76,11 @@ class Settings(BaseSettings):
             problems.append("EXPECTED_ODOO_DB chua duoc cau hinh")
         if self.app_env == "prod" and not self.prod_lock:
             problems.append("APP_ENV=prod bat buoc PROD_LOCK=true de khoa script demo")
+        if self.extractor_provider == "openrouter":
+            if not self.openrouter_api_key.get_secret_value():
+                problems.append("EXTRACTOR_PROVIDER=openrouter bat buoc OPENROUTER_API_KEY")
+            if not self.extractor_model:
+                problems.append("EXTRACTOR_PROVIDER=openrouter bat buoc EXTRACTOR_MODEL")
         return problems
 
 

@@ -17,7 +17,7 @@ from odoo_governed.auth.keys import InMemoryKeyStore
 from odoo_governed.auth.provider import ApiKeyAuthProvider, AuthProvider
 from odoo_governed.config import Settings
 from odoo_governed.egress.filter import EgressFilter
-from odoo_governed.extract.extractor import FakeExtractor
+from odoo_governed.extract.extractor import build_extractor
 from odoo_governed.extract.injection import InjectionScanner
 from odoo_governed.policy.engine import PolicyEngine, load_policy
 from odoo_governed.policy.killswitch import InMemoryFlagStore, KillSwitch
@@ -78,10 +78,12 @@ def build_kernel(
         key_store = key_store or InMemoryKeyStore()
         job_store = job_store or InMemoryJobStore()
 
-    egress = EgressFilter(
-        settings.data_egress_policy,
-        allowed_hosts={_host(settings.odoo_base_url)} if settings.odoo_base_url else set(),
-    )
+    allowed_hosts = {_host(settings.odoo_base_url)} if settings.odoo_base_url else set()
+    if settings.extractor_provider == "openrouter" and settings.data_egress_policy == "cloud_zdr":
+        # cloud_zdr: chi endpoint extractor da khai bao trong config duoc qua.
+        # local_only KHONG duoc them vao allowlist - extractor van bi chan cung.
+        allowed_hosts.add(_host(settings.extractor_base_url))
+    egress = EgressFilter(settings.data_egress_policy, allowed_hosts=allowed_hosts)
     adapter = adapter or OdooAdapter(build_odoo_transport(settings))
     auth = auth or ApiKeyAuthProvider(key_store, admin_api_key=settings.admin_api_key)
     policy = policy or load_policy(DEFAULT_POLICY_PATH)
@@ -116,12 +118,18 @@ def build_kernel(
         tier0_rpm=settings.rate_limit_tier0_rpm,
         tier1_rpm=settings.rate_limit_tier1_rpm,
     )
-    audit = AuditLogger(audit_store, egress_provider=egress.check_provider(""))
+    extractor = extractor or build_extractor(settings, egress)
+    # audit_logs.egress_provider = "openrouter:<model>" khi extractor cloud;
+    # local_only van ghi "local" (check_provider).
+    audit = AuditLogger(
+        audit_store,
+        egress_provider=egress.check_provider(getattr(extractor, "provider_name", "")),
+    )
 
     handlers = Handlers(
         settings=settings,
         adapter=adapter,
-        extractor=extractor or FakeExtractor(),
+        extractor=extractor,
         job_store=job_store,
         killswitch=killswitch,
         egress=egress,
