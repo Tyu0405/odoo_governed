@@ -34,11 +34,12 @@ READ_ALLOWLIST: frozenset[str] = frozenset(
     }
 )
 
-# Tier 1 Draft-Only Write Allowlist: CHI tao moi (create), khong write/unlink.
+# Tier 1 Draft-Only Write Allowlist: CHI tao moi (create) + internal note
+# (message_post), khong write/unlink ngoai crm.lead tag ai-draft.
 WRITE_ALLOWLIST: dict[str, frozenset[str]] = {
-    "account.move": frozenset({"create"}),
-    "crm.lead": frozenset({"create", "write"}),  # write chi cho ban ghi tag ai-draft
-    "sale.order": frozenset({"create"}),
+    "account.move": frozenset({"create", "message_post"}),
+    "crm.lead": frozenset({"create", "write", "message_post"}),  # write chi tag ai-draft
+    "sale.order": frozenset({"create", "message_post"}),
     "ir.attachment": frozenset({"create"}),
     "mail.message": frozenset({"create"}),  # chi subtype mail.mt_note
 }
