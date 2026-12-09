@@ -1,9 +1,14 @@
-"""Test Admin Console (/admin/*) — HOANGDN-229.
+"""Test Admin API (/admin/api/*) — HOANGDN-235.
 
-Bao gom: auth/login + session cookie, cam key qua query, CSRF, security
-header, scoped key (plaintext 1 lan), egress config (fail-closed + ma hoa),
-test-zdr qua EgressFilter voi mock transport (khong gui du lieu ERP),
-sandbox reset fail-closed, va audit per-op voi tool_tier=admin_control.
+Xac thuc server-to-server: `Authorization: Bearer <ADMIN_API_KEY>` +
+`X-Governed-Actor: <login>` (ghi vao audit). Khong con giao dien web
+/cookie session/CSRF (Admin Console la app Odoo `governed_admin`).
+
+Bao gom: Bearer dung/sai/thieu/key-qua-query, actor bat buoc + validate,
+rate limit cho lan xac thuc sai, 503 khi ADMIN_API_KEY rong, security
+header, scoped key (plaintext 1 lan), egress config (fail-closed + ma
+hoa), test-zdr qua EgressFilter voi mock transport (khong gui du lieu
+ERP), sandbox reset fail-closed, va audit per-op kem actor.
 """
 
 from __future__ import annotations
@@ -26,7 +31,6 @@ from odoo_governed.admin.service import (
     resolve_egress_config,
     resolve_openrouter_key,
 )
-from odoo_governed.admin.sessions import issue_session, verify_session
 from odoo_governed.admin.stores import EgressConfigRecord, InMemoryEgressConfigStore
 from odoo_governed.config import Settings
 from odoo_governed.errors import ErrorCode, GovernedError
@@ -35,6 +39,7 @@ from odoo_governed.server.bootstrap import build_admin_service, build_runtime
 
 ADMIN_KEY = "ogk_test_root_admin_99"
 MASTER_KEY = "test-master-key-0123456789"
+ACTOR = "test-admin"
 
 
 def _settings(**overrides) -> Settings:
@@ -67,33 +72,39 @@ def _runtime(settings: Settings, egress_store=None, **kwargs):
 
 
 class _Client:
-    """Wrapper: TestClient + CSRF helper."""
+    """Wrapper: TestClient + Bearer + X-Governed-Actor mac dinh."""
 
-    def __init__(self, client: TestClient) -> None:
+    def __init__(self, client: TestClient, key: str = ADMIN_KEY, actor: str = ACTOR) -> None:
         self.client = client
-        self.csrf = ""
+        self.key = key
+        self.actor = actor
 
-    def login(self, key: str = ADMIN_KEY):
-        r = self.client.post("/admin/api/login", json={"api_key": key})
-        if r.status_code == 200:
-            self.csrf = r.json()["csrf"]
-        return r
+    def request(
+        self,
+        method: str,
+        path: str,
+        body=None,
+        *,
+        auth: bool = True,
+        actor: bool = True,
+        headers: dict | None = None,
+        **kw,
+    ):
+        h = dict(headers or {})
+        if auth:
+            h.setdefault("Authorization", f"Bearer {self.key}")
+        if actor:
+            h.setdefault("X-Governed-Actor", self.actor)
+        return self.client.request(method, path, json=body, headers=h, **kw)
 
-    def post(self, path: str, body=None, csrf: str | None = "auto", **kw):
-        headers = kw.pop("headers", {}) or {}
-        if csrf == "auto":
-            headers["x-ogov-csrf"] = self.csrf
-        elif csrf:
-            headers["x-ogov-csrf"] = csrf
-        return self.client.post(path, json=body if body is not None else {}, headers=headers, **kw)
+    def get(self, path: str, **kw):
+        return self.request("GET", path, **kw)
 
-    def put(self, path: str, body=None, csrf: str | None = "auto", **kw):
-        headers = kw.pop("headers", {}) or {}
-        if csrf == "auto":
-            headers["x-ogov-csrf"] = self.csrf
-        elif csrf:
-            headers["x-ogov-csrf"] = csrf
-        return self.client.put(path, json=body if body is not None else {}, headers=headers, **kw)
+    def post(self, path: str, body=None, **kw):
+        return self.request("POST", path, body if body is not None else {}, **kw)
+
+    def put(self, path: str, body=None, **kw):
+        return self.request("PUT", path, body if body is not None else {}, **kw)
 
 
 @pytest.fixture
@@ -109,15 +120,8 @@ def admin_env():
     return settings, runtime, service, egress_store, _Client(client)
 
 
-def _decision_counts(store) -> dict[str, int]:
-    out: dict[str, int] = {}
-    for e in store.entries:
-        out[e.policy_decision] = out.get(e.policy_decision, 0) + 1
-    return out
-
-
 # =====================================================================
-# crypto + session (unit)
+# crypto (unit)
 # =====================================================================
 
 
@@ -135,30 +139,147 @@ def test_crypto_roundtrip_and_fail_closed() -> None:
     assert "v1-abcdef0" not in mask_secret("sk-or-v1-abcdef0123456789")
 
 
-def test_session_sign_verify_and_expiry() -> None:
-    token, payload = issue_session(ADMIN_KEY, ttl_s=60)
-    got = verify_session(token, ADMIN_KEY)
-    assert got is not None and got["csrf"] == payload["csrf"]
-    # Tampered signature
-    bad = token[:-2] + ("aa" if not token.endswith("aa") else "bb")
-    assert verify_session(bad, ADMIN_KEY) is None
-    # Wrong signing key
-    assert verify_session(token, "other-key") is None
-    # Expired
-    assert verify_session(token, ADMIN_KEY, now=time.time() + 120) is None
-
-
 # =====================================================================
-# auth / sessions / CSRF / headers
+# Bearer auth + actor + rate limit
 # =====================================================================
 
 
-def test_login_page_public_and_security_headers(admin_env) -> None:
+def test_web_ui_routes_removed(admin_env) -> None:
+    """Trang web /admin da go bo hoan toan -> 404."""
     _s, _rt, _svc, _st, cli = admin_env
     with cli.client:
-        r = cli.client.get("/admin/login")
+        assert cli.client.get("/admin/").status_code == 404
+        assert cli.client.get("/admin").status_code == 404
+        assert cli.client.get("/admin/login").status_code == 404
+        assert cli.client.get("/admin/static/admin.css").status_code == 404
+        assert cli.client.post("/admin/api/login", json={"api_key": ADMIN_KEY}).status_code == 404
+
+
+def test_bearer_missing_and_wrong_401_audited(admin_env) -> None:
+    _s, rt, _svc, _st, cli = admin_env
+    with cli.client:
+        r = cli.get("/admin/api/overview", auth=False)
+        assert r.status_code == 401
+        r = cli.get("/admin/api/overview", headers={"Authorization": "Bearer wrong-key"})
+        assert r.status_code == 401
+        r = cli.get("/admin/api/overview", headers={"Authorization": f"Basic {ADMIN_KEY}"})
+        assert r.status_code == 401
+        entries = [e for e in rt.audit_store.entries if e.tool_name == "admin_auth"]
+        assert len(entries) == 3
+        assert all(e.policy_decision == "DENY" for e in entries)
+        assert all(e.tool_tier == "admin_control" for e in entries)
+
+
+def test_bearer_correct_200(admin_env) -> None:
+    _s, _rt, _svc, _st, cli = admin_env
+    with cli.client:
+        r = cli.get("/admin/api/overview")
         assert r.status_code == 200
-        assert "login-form" in r.text
+        assert r.json()["ok"] is True
+        assert r.json()["data"]["env"] == "sandbox"
+
+
+def test_admin_api_key_empty_503_fail_closed() -> None:
+    """ADMIN_API_KEY rong -> moi endpoint /admin/api/* tra 503 (fail-closed)."""
+    settings = _settings(ADMIN_API_KEY="")
+    rt = _runtime(settings)
+    service = build_admin_service(rt)
+    mcp = build_server(settings, rt.kernel, admin=service)
+    client = TestClient(mcp.streamable_http_app(), base_url="http://testserver")
+    cli = _Client(client)
+    with client:
+        for method, path in (
+            ("GET", "/admin/api/overview"),
+            ("GET", "/admin/api/keys"),
+            ("POST", "/admin/api/killswitch"),
+            ("POST", "/admin/api/sandbox/reset"),
+        ):
+            r = cli.request(method, path, {})
+            assert r.status_code == 503, (method, path)
+            assert r.json()["ok"] is False
+
+
+def test_actor_header_required_and_validated(admin_env) -> None:
+    _s, _rt, _svc, _st, cli = admin_env
+    with cli.client:
+        # Thieu actor -> 400 (key van dung nen khong bi tinh rate limit)
+        r = cli.get("/admin/api/overview", actor=False)
+        assert r.status_code == 400
+        # Ky tu khong hop le -> 400
+        for bad in ("a b", "ad<script>", "x" * 65, "-lead", ""):
+            r = cli.get(
+                "/admin/api/overview",
+                headers={"X-Governed-Actor": bad},
+            )
+            assert r.status_code == 400, bad
+        # Login email + slug hop le -> 200
+        for good in ("admin", "hoang.nguyen@corp.vn", "user_01+a"):
+            r = cli.get("/admin/api/overview", headers={"X-Governed-Actor": good})
+            assert r.status_code == 200, good
+
+
+def test_api_key_via_url_query_rejected(admin_env) -> None:
+    _s, _rt, _svc, _st, cli = admin_env
+    with cli.client:
+        for path in (
+            f"/admin/api/overview?api_key={ADMIN_KEY}",
+            f"/admin/api/keys?key={ADMIN_KEY}",
+            f"/admin/api/killswitch?token={ADMIN_KEY}",
+        ):
+            r = cli.request("GET" if "killswitch" not in path else "POST", path, {})
+            assert r.status_code == 400, path
+        # Ke ca khi gui dung Bearer lan query key van bi cam
+        r = cli.get(f"/admin/api/overview?api_key={ADMIN_KEY}")
+        assert r.status_code == 400
+
+
+def test_failed_auth_rate_limited(admin_env) -> None:
+    _s, _rt, _svc, _st, cli = admin_env
+    with cli.client:
+        codes = [
+            cli.get("/admin/api/overview", headers={"Authorization": "Bearer nope"}).status_code
+            for _ in range(7)
+        ]
+        assert codes.count(401) >= 5
+        assert 429 in codes
+        # Request hop le cung IP van duoc phuc vu (limiter chi tinh lan sai)
+        assert cli.get("/admin/api/overview").status_code == 200
+
+
+def test_auth_rate_limiter_sweeps_stale_ips() -> None:
+    """_hits phai duoc don - IP cu khong tich luy vo han."""
+    from odoo_governed.admin.auth import AUTH_RATE_WINDOW_S, AuthRateLimiter
+
+    now = [1000.0]
+    limiter = AuthRateLimiter(clock=lambda: now[0])
+    for i in range(20):
+        assert limiter.allow(f"10.0.0.{i}")
+    assert len(limiter._hits) == 20
+    now[0] += AUTH_RATE_WINDOW_S + 1
+    assert limiter.allow("10.1.0.1")
+    assert len(limiter._hits) == 1
+
+
+def test_foreign_origin_denied(admin_env) -> None:
+    _s, _rt, _svc, _st, cli = admin_env
+    with cli.client:
+        r = cli.get("/admin/api/overview", headers={"Origin": "https://evil.example.com"})
+        assert r.status_code == 403
+        r = cli.post(
+            "/admin/api/killswitch",
+            {"flag_key": "GLOBAL_READ_ONLY", "is_enabled": True, "reason": "incident test"},
+            headers={"Origin": "https://evil.example.com"},
+        )
+        assert r.status_code == 403
+        # Khong bao gio cap CORS header
+        assert "access-control-allow-origin" not in r.headers
+
+
+def test_security_headers_on_api(admin_env) -> None:
+    _s, _rt, _svc, _st, cli = admin_env
+    with cli.client:
+        r = cli.get("/admin/api/overview")
+        assert r.status_code == 200
         for h in (
             "content-security-policy",
             "x-frame-options",
@@ -166,138 +287,40 @@ def test_login_page_public_and_security_headers(admin_env) -> None:
             "referrer-policy",
         ):
             assert h in r.headers, h
-        assert "frame-ancestors 'none'" in r.headers["content-security-policy"]
         assert r.headers["x-frame-options"] == "DENY"
         assert r.headers["x-content-type-options"] == "nosniff"
 
 
-def test_login_wrong_key_401_and_audited(admin_env) -> None:
+def test_admin_key_never_in_responses(admin_env) -> None:
+    """ADMIN_API_KEY khong bao gio ro vao response (ke ca loi)."""
+    _s, _rt, _svc, _st, cli = admin_env
+    with cli.client:
+        r_overview = cli.get("/admin/api/overview")
+        bodies = [
+            r_overview.text,
+            cli.get("/admin/api/egress-config").text,
+            cli.post("/admin/api/killswitch", {"flag_key": "NOPE"}).text,
+            cli.client.get("/admin/api/overview").text,  # khong auth -> 401
+        ]
+        assert all(ADMIN_KEY not in body for body in bodies)
+        d = r_overview.json()
+        assert d["data"]["admin_key_fp"].count("...") == 1  # chi fingerprint
+
+
+def test_actor_written_to_audit(admin_env) -> None:
+    """caller_id trong audit_logs = `admin-console:<login Odoo>`."""
     _s, rt, _svc, _st, cli = admin_env
     with cli.client:
-        r = cli.login("wrong-key")
-        assert r.status_code == 401
-        admin_entries = [e for e in rt.audit_store.entries if e.tool_name == "admin_login"]
-        assert len(admin_entries) == 1
-        assert admin_entries[0].policy_decision == "DENY"
-        assert admin_entries[0].tool_tier == "admin_control"
-
-
-def test_login_success_sets_signed_cookie(admin_env) -> None:
-    _s, _rt, _svc, _st, cli = admin_env
-    with cli.client:
-        r = cli.login()
-        assert r.status_code == 200
-        cookie = r.headers.get("set-cookie", "")
-        assert "ogov_admin=" in cookie
-        assert "HttpOnly" in cookie
-        assert "samesite=strict" in cookie.lower()
-        assert "Path=/admin" in cookie
-        assert cli.csrf
-
-
-def test_api_requires_session(admin_env) -> None:
-    _s, _rt, _svc, _st, cli = admin_env
-    with cli.client:
-        r = cli.client.get("/admin/api/overview")
-        assert r.status_code == 401
-        r = cli.client.get("/admin/", follow_redirects=False)
-        assert r.status_code in (302, 303, 307)
-        assert "/admin/login" in r.headers["location"]
-
-
-def test_api_key_via_url_query_rejected(admin_env) -> None:
-    _s, _rt, _svc, _st, cli = admin_env
-    with cli.client:
-        r = cli.client.get(f"/admin/?api_key={ADMIN_KEY}")
-        assert r.status_code == 400
-        r = cli.client.post(f"/admin/api/login?api_key={ADMIN_KEY}", json={})
-        assert r.status_code == 400
-        r = cli.client.get(f"/admin/api/keys?key={ADMIN_KEY}")
-        assert r.status_code == 400
-        # Trang login + static asset cung cam key qua query
-        r = cli.client.get(f"/admin/login?api_key={ADMIN_KEY}")
-        assert r.status_code == 400
-        r = cli.client.get(f"/admin/static/admin.css?key={ADMIN_KEY}")
-        assert r.status_code == 400
-
-
-def test_csrf_required_on_mutations(admin_env) -> None:
-    _s, _rt, _svc, _st, cli = admin_env
-    with cli.client:
-        assert cli.login().status_code == 200
-        body = {"flag_key": "GLOBAL_READ_ONLY", "is_enabled": True, "reason": "incident test"}
-        assert cli.post("/admin/api/killswitch", body, csrf=None).status_code == 403
-        assert cli.post("/admin/api/killswitch", body, csrf="bogus").status_code == 403
-        r = cli.post("/admin/api/killswitch", body)
-        assert r.status_code == 200
-        # GET khong can CSRF
-        assert cli.client.get("/admin/api/overview").status_code == 200
-
-
-def test_foreign_origin_denied_on_mutation(admin_env) -> None:
-    _s, _rt, _svc, _st, cli = admin_env
-    with cli.client:
-        assert cli.login().status_code == 200
-        body = {"flag_key": "GLOBAL_READ_ONLY", "is_enabled": True, "reason": "incident test"}
         r = cli.post(
             "/admin/api/killswitch",
-            body,
-            headers={"Origin": "https://evil.example.com"},
+            {"flag_key": "GLOBAL_READ_ONLY", "is_enabled": True, "reason": "incident test"},
+            headers={"X-Governed-Actor": "hoangdn"},
         )
-        assert r.status_code == 403
-
-
-def test_login_rate_limited(admin_env) -> None:
-    _s, _rt, _svc, _st, cli = admin_env
-    with cli.client:
-        codes = [cli.client.post("/admin/api/login", json={"api_key": "nope"}).status_code for _ in range(6)]
-        assert codes.count(401) >= 5
-        assert 429 in codes
-
-
-def test_login_rate_limiter_sweeps_stale_ips() -> None:
-    """_hits phai duoc don - IP cu khong tich luy vo han."""
-    from odoo_governed.admin.http import _LOGIN_RATE_WINDOW_S, _LoginRateLimiter
-
-    now = [1000.0]
-    limiter = _LoginRateLimiter(clock=lambda: now[0])
-    for i in range(20):
-        assert limiter.allow(f"10.0.0.{i}")
-    assert len(limiter._hits) == 20
-    now[0] += _LOGIN_RATE_WINDOW_S + 1
-    assert limiter.allow("10.1.0.1")
-    assert len(limiter._hits) == 1
-
-
-# =====================================================================
-# 4-screen render + static assets
-# =====================================================================
-
-
-def test_admin_shell_renders_four_screens(admin_env) -> None:
-    _s, _rt, _svc, _st, cli = admin_env
-    with cli.client:
-        assert cli.login().status_code == 200
-        r = cli.client.get("/admin/")
         assert r.status_code == 200
-        for sid in ("screen-overview", "screen-audit", "screen-keys", "screen-egress"):
-            assert sid in r.text
-        for nav in ("nav-overview", "nav-audit", "nav-keys", "nav-egress"):
-            assert nav in r.text
-
-
-def test_static_assets_served_and_guarded(admin_env) -> None:
-    _s, _rt, _svc, _st, cli = admin_env
-    with cli.client:
-        # Login assets public
-        assert cli.client.get("/admin/static/admin.css").status_code == 200
-        assert cli.client.get("/admin/static/login.js").status_code == 200
-        # App js requires session
-        assert cli.client.get("/admin/static/admin.js").status_code == 401
-        # Path traversal / unknown assets -> 404
-        assert cli.client.get("/admin/static/..%2Fconfig.py").status_code == 404
-        assert cli.client.get("/admin/static/../../pyproject.toml").status_code == 404
-        assert cli.client.get("/admin/static/evil.js").status_code == 404
+        ks = [e for e in rt.audit_store.entries if e.tool_name == "killswitch_update"]
+        assert ks and ks[0].caller_id == "admin-console:hoangdn"
+        flag = {f.flag_key: f for f in rt.flag_store.list_all("sandbox")}["GLOBAL_READ_ONLY"]
+        assert flag.updated_by == "admin-console:hoangdn"
 
 
 # =====================================================================
@@ -308,7 +331,6 @@ def test_static_assets_served_and_guarded(admin_env) -> None:
 def test_killswitch_requires_reason_and_audits(admin_env) -> None:
     _s, rt, _svc, _st, cli = admin_env
     with cli.client:
-        assert cli.login().status_code == 200
         r = cli.post(
             "/admin/api/killswitch",
             {"flag_key": "GLOBAL_READ_ONLY", "is_enabled": True, "reason": ""},
@@ -331,7 +353,6 @@ def test_killswitch_requires_reason_and_audits(admin_env) -> None:
 def test_killswitch_invalid_flag_400(admin_env) -> None:
     _s, _rt, _svc, _st, cli = admin_env
     with cli.client:
-        assert cli.login().status_code == 200
         r = cli.post(
             "/admin/api/killswitch",
             {"flag_key": "NOPE", "is_enabled": True, "reason": "incident test"},
@@ -347,7 +368,6 @@ def test_killswitch_invalid_flag_400(admin_env) -> None:
 def test_keys_plaintext_once_then_hash_only(admin_env) -> None:
     _s, _rt, _svc, _st, cli = admin_env
     with cli.client:
-        assert cli.login().status_code == 200
         r = cli.post(
             "/admin/api/keys",
             {"caller_id": "cursor-sales-hn", "caller_role": "sales"},
@@ -357,7 +377,7 @@ def test_keys_plaintext_once_then_hash_only(admin_env) -> None:
         assert data["plaintext_key"].startswith("ogk_")
         fp = data["key_sha256"][:12]
 
-        r = cli.client.get("/admin/api/keys")
+        r = cli.get("/admin/api/keys")
         assert r.status_code == 200
         keys = r.json()["data"]["keys"]
         assert len(keys) == 1
@@ -370,7 +390,6 @@ def test_keys_plaintext_once_then_hash_only(admin_env) -> None:
 def test_key_revoke_and_audit(admin_env) -> None:
     _s, rt, _svc, _st, cli = admin_env
     with cli.client:
-        assert cli.login().status_code == 200
         created = cli.post(
             "/admin/api/keys",
             {"caller_id": "cursor-fin-01", "caller_role": "finance"},
@@ -380,7 +399,7 @@ def test_key_revoke_and_audit(admin_env) -> None:
             {"reason": "offboard"},
         )
         assert r.status_code == 200
-        keys = cli.client.get("/admin/api/keys").json()["data"]["keys"]
+        keys = cli.get("/admin/api/keys").json()["data"]["keys"]
         assert keys[0]["is_active"] is False
         tools = {e.tool_name for e in rt.audit_store.entries if e.tool_tier == "admin_control"}
         assert {"api_key_create", "api_key_revoke"} <= tools
@@ -389,7 +408,6 @@ def test_key_revoke_and_audit(admin_env) -> None:
 def test_key_create_rejects_bad_role_and_caller(admin_env) -> None:
     _s, _rt, _svc, _st, cli = admin_env
     with cli.client:
-        assert cli.login().status_code == 200
         assert cli.post("/admin/api/keys", {"caller_id": "x", "caller_role": "bogus"}).status_code == 400
         assert cli.post("/admin/api/keys", {"caller_id": "BAD ID", "caller_role": "sales"}).status_code == 400
 
@@ -397,7 +415,6 @@ def test_key_create_rejects_bad_role_and_caller(admin_env) -> None:
 def test_key_revoke_invalid_id_400(admin_env) -> None:
     _s, _rt, _svc, _st, cli = admin_env
     with cli.client:
-        assert cli.login().status_code == 200
         r = cli.post("/admin/api/keys/not-a-uuid/revoke", {"reason": "bogus id"})
         assert r.status_code == 400
 
@@ -430,8 +447,7 @@ def test_egress_get_masks_and_never_returns_plaintext(admin_env) -> None:
         )
     )
     with cli.client:
-        assert cli.login().status_code == 200
-        r = cli.client.get("/admin/api/egress-config")
+        r = cli.get("/admin/api/egress-config")
         assert r.status_code == 200
         d = r.json()["data"]
         assert d["openrouter_key_masked"].endswith("6789")
@@ -442,7 +458,6 @@ def test_egress_get_masks_and_never_returns_plaintext(admin_env) -> None:
 def test_egress_put_fail_closed_without_master_key(admin_env) -> None:
     _s, _rt, _svc, egress_store, cli = admin_env
     with cli.client:
-        assert cli.login().status_code == 200
         r = cli.put(
             "/admin/api/egress-config",
             {
@@ -461,7 +476,6 @@ def test_egress_put_nonstring_openrouter_key_400(admin_env) -> None:
     """openrouter_api_key khong phai chuoi -> 400 (khong de encrypt no 500)."""
     _s, _rt, _svc, _st, cli = admin_env
     with cli.client:
-        assert cli.login().status_code == 200
         for bad in (12345, {"k": "v"}, ["sk-or-v1"]):
             r = cli.put(
                 "/admin/api/egress-config",
@@ -504,7 +518,6 @@ def test_egress_put_encrypts_and_precedence() -> None:
 def test_zdr_blocked_when_local_only(admin_env) -> None:
     _s, rt, _svc, _st, cli = admin_env
     with cli.client:
-        assert cli.login().status_code == 200
         r = cli.post("/admin/api/egress-config/test-zdr", {})
         assert r.status_code == 200
         d = r.json()["data"]
@@ -596,6 +609,23 @@ def test_sandbox_reset_403_when_prod_lock() -> None:
     assert ei.value.code == ErrorCode.POLICY_VIOLATION
 
 
+def test_sandbox_reset_403_over_http_on_prod_lock() -> None:
+    """POST /admin/api/sandbox/reset -> 403 POLICY_VIOLATION khi PROD_LOCK
+    (fail-closed ngay ca khi Bearer hop le + actor day du)."""
+    settings = _settings(PROD_LOCK=True)
+    rt = _runtime(settings)
+    service = build_admin_service(rt)
+    mcp = build_server(settings, rt.kernel, admin=service)
+    client = TestClient(mcp.streamable_http_app(), base_url="http://testserver")
+    cli = _Client(client)
+    with client:
+        r = cli.post("/admin/api/sandbox/reset", {})
+        assert r.status_code == 403
+        assert r.json()["error"]["code"] == ErrorCode.POLICY_VIOLATION
+        denied = [e for e in rt.audit_store.entries if e.tool_name == "sandbox_reset"]
+        assert denied and denied[0].policy_decision == "DENY"
+
+
 def test_sandbox_reset_ok_on_sandbox_and_audited() -> None:
     settings = _settings()
     rt = _runtime(settings)
@@ -648,28 +678,27 @@ def test_sandbox_reset_denied_audited() -> None:
 def test_audit_listing_and_filters(admin_env) -> None:
     _s, _rt, _svc, _st, cli = admin_env
     with cli.client:
-        assert cli.login().status_code == 200
         cli.post(
             "/admin/api/killswitch",
             {"flag_key": "GLOBAL_READ_ONLY", "is_enabled": True, "reason": "incident test"},
         )
-        r = cli.client.get("/admin/api/audit-logs")
+        r = cli.get("/admin/api/audit-logs")
         assert r.status_code == 200
         data = r.json()["data"]
-        assert data["total"] >= 2
+        assert data["total"] >= 1
         row = data["rows"][0]
         assert row["tool_tier"] == "admin_control"
         assert row["caller_role"] == "admin"
         # loc theo decision
-        r = cli.client.get("/admin/api/audit-logs?decision=ALLOW")
+        r = cli.get("/admin/api/audit-logs?decision=ALLOW")
         assert all(x["policy_decision"] == "ALLOW" for x in r.json()["data"]["rows"])
         # loc theo tool
-        r = cli.client.get("/admin/api/audit-logs?tool_name=killswitch_update")
+        r = cli.get("/admin/api/audit-logs?tool_name=killswitch_update")
         assert r.json()["data"]["total"] == 1
 
 
 def test_overview_env_value_contract() -> None:
-    """API tra env='prod' (khong phai 'production') - JS env-pill dua vao day."""
+    """API tra env='prod' (khong phai 'production')."""
     settings = _settings(APP_ENV="prod", EXPECTED_ODOO_DB="odoo_prod")
     rt = _runtime(settings)
     service = build_admin_service(rt)
@@ -678,19 +707,14 @@ def test_overview_env_value_contract() -> None:
     assert data["prod_lock"] is False
 
 
-def test_admin_js_env_pill_compares_prod() -> None:
-    """Regression: admin.js phai so d.env === 'prod' (bug so 'production')."""
-    from odoo_governed.admin.http import WEB_DIR
-
-    js = (WEB_DIR / "admin.js").read_text(encoding="utf-8")
-    assert 'd.env === "prod"' in js
-    assert '=== "production"' not in js
-
-
 def test_audit_export_returns_gzip(admin_env) -> None:
     _s, _rt, _svc, _st, cli = admin_env
     with cli.client:
-        assert cli.login().status_code == 200
+        # Tao it nhat 1 dong audit (GET khong ghi audit)
+        cli.post(
+            "/admin/api/killswitch",
+            {"flag_key": "GLOBAL_READ_ONLY", "is_enabled": True, "reason": "export test"},
+        )
         now = datetime.now(UTC)
         r = cli.post(
             "/admin/api/audit-logs/export",
@@ -720,7 +744,6 @@ def test_admin_ops_redact_args(admin_env) -> None:
     client = TestClient(app, base_url="http://testserver")
     cli = _Client(client)
     with cli.client:
-        assert cli.login().status_code == 200
         cli.put(
             "/admin/api/egress-config",
             {
@@ -767,19 +790,11 @@ async def test_healthz_answers_during_blocking_admin_call() -> None:
     )
     mcp = build_server(settings, rt.kernel, admin=service)
     app = mcp.streamable_http_app()
+    headers = {"Authorization": f"Bearer {ADMIN_KEY}", "X-Governed-Actor": ACTOR}
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://testserver"
     ) as client:
-        r = await client.post("/admin/api/login", json={"api_key": ADMIN_KEY})
-        assert r.status_code == 200
-        csrf = r.json()["csrf"]
-        reset_task = asyncio.create_task(
-            client.post(
-                "/admin/api/sandbox/reset",
-                json={},
-                headers={"x-ogov-csrf": csrf},
-            )
-        )
+        reset_task = asyncio.create_task(client.post("/admin/api/sandbox/reset", json={}, headers=headers))
         deadline = time.monotonic() + 5
         while not started.is_set() and time.monotonic() < deadline:
             await asyncio.sleep(0.01)

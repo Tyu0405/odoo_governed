@@ -25,8 +25,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
-from odoo_governed.admin.http import _LoginRateLimiter
-from odoo_governed.admin.sessions import FORBIDDEN_QUERY_PARAMS
+from odoo_governed.admin.auth import FORBIDDEN_QUERY_PARAMS, AuthRateLimiter
 from odoo_governed.agent.receipts import ReceiptInput
 from odoo_governed.agent.service import AgentService
 from odoo_governed.agent.sessions import (
@@ -110,7 +109,7 @@ def register_chat_routes(
     settings: Settings,
 ) -> None:
     """Gan toan bo route /chat/* vao FastMCP app (custom_route)."""
-    limiter = _LoginRateLimiter()
+    limiter = AuthRateLimiter()
     static_files = {p.name for p in WEB_DIR.iterdir() if p.is_file()} if WEB_DIR.is_dir() else set()
 
     def _reject_query_key(request: Request) -> JSONResponse | None:

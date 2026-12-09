@@ -205,13 +205,14 @@ class AdminService:
         decision: str = "ALLOW",
         status: str = "SUCCESS",
         started: float,
+        actor: str = ADMIN_ACTOR,
         deny_reason: str | None = None,
         error_code: str | None = None,
     ) -> None:
         self._audit_logger.record(
             trace_id=new_trace_id(),
             env=self._s.app_env,
-            caller_id=ADMIN_ACTOR,
+            caller_id=actor,
             caller_role="admin",
             tool_name=tool_name,
             tool_tier="admin_control",
@@ -223,18 +224,19 @@ class AdminService:
             error_code=error_code,
         )
 
-    def record_login(self, *, ok: bool, detail: str = "") -> None:
+    def record_auth_failure(self, *, actor: str | None = None, detail: str = "") -> None:
+        """Ghi 1 lan xac thuc Bearer that bai (truoc khi co actor hop le)."""
+        args: dict[str, Any] = {"result": "denied"}
+        if actor:
+            args["actor"] = actor
         self._audit(
-            "admin_login",
-            {"result": "success" if ok else "denied"},
-            decision="ALLOW" if ok else "DENY",
-            status="SUCCESS" if ok else "BLOCKED",
+            "admin_auth",
+            args,
+            decision="DENY",
+            status="BLOCKED",
             deny_reason=detail or None,
             started=time.monotonic(),
         )
-
-    def record_logout(self) -> None:
-        self._audit("admin_logout", {}, started=time.monotonic())
 
     # ---------- overview ----------
 
@@ -302,13 +304,15 @@ class AdminService:
         }
 
     def _admin_fp(self) -> str:
-        from odoo_governed.admin.sessions import admin_key_fingerprint
+        from odoo_governed.admin.auth import admin_key_fingerprint
 
         return admin_key_fingerprint(self._s.admin_api_key)
 
     # ---------- kill switch ----------
 
-    def set_killswitch(self, *, flag_key: str, is_enabled: bool, reason: str) -> dict[str, Any]:
+    def set_killswitch(
+        self, *, flag_key: str, is_enabled: bool, reason: str, actor: str = ADMIN_ACTOR
+    ) -> dict[str, Any]:
         started = time.monotonic()
         valid_flags = {GLOBAL_READ_ONLY, FULL_SHUTDOWN}
         if flag_key in valid_flags:
@@ -328,13 +332,14 @@ class AdminService:
             self._s.app_env,
             is_enabled,
             reason=reason.strip(),
-            actor=ADMIN_ACTOR,
+            actor=actor,
         )
         self._ks.invalidate_cache()
         self._audit(
             "killswitch_update",
             {"flag_key": flag_key, "is_enabled": is_enabled, "reason": reason.strip()},
             started=started,
+            actor=actor,
         )
         return {
             "flag_key": flag_key,
@@ -352,7 +357,9 @@ class AdminService:
             "counts": self._reader.decision_counts(filters),
         }
 
-    def export_audit(self, *, ts_from: datetime, ts_to: datetime, fmt: str = "jsonl.gz") -> dict[str, Any]:
+    def export_audit(
+        self, *, ts_from: datetime, ts_to: datetime, fmt: str = "jsonl.gz", actor: str = ADMIN_ACTOR
+    ) -> dict[str, Any]:
         """Chay export cold archive bang code export san co."""
         from odoo_governed.audit.export import export_rows, iter_audit_rows
 
@@ -388,6 +395,7 @@ class AdminService:
                 "row_count": result.manifest["row_count"],
             },
             started=started,
+            actor=actor,
         )
         return {
             "manifest": result.manifest,
@@ -421,7 +429,14 @@ class AdminService:
             ]
         }
 
-    def create_key(self, *, caller_id: str, caller_role: str, expires_at: datetime | None) -> dict[str, Any]:
+    def create_key(
+        self,
+        *,
+        caller_id: str,
+        caller_role: str,
+        expires_at: datetime | None,
+        actor: str = ADMIN_ACTOR,
+    ) -> dict[str, Any]:
         started = time.monotonic()
         if not _CALLER_SLUG_RE.match(caller_id or ""):
             raise GovernedError(
@@ -449,6 +464,7 @@ class AdminService:
             "api_key_create",
             {"caller_id": caller_id, "caller_role": caller_role, "expires_at": expires_at},
             started=started,
+            actor=actor,
         )
         return {
             "key_id": key_id,
@@ -460,7 +476,7 @@ class AdminService:
             "plaintext_key": plaintext,
         }
 
-    def revoke_key(self, *, key_id: str, reason: str = "") -> dict[str, Any]:
+    def revoke_key(self, *, key_id: str, reason: str = "", actor: str = ADMIN_ACTOR) -> dict[str, Any]:
         started = time.monotonic()
         if not self._keys.revoke_key(key_id):
             raise GovernedError(ErrorCode.VALIDATION_ERROR, f"khong tim thay key_id: {key_id}")
@@ -468,6 +484,7 @@ class AdminService:
             "api_key_revoke",
             {"key_id": key_id, "reason": reason},
             started=started,
+            actor=actor,
         )
         return {"key_id": key_id, "is_active": False}
 
@@ -504,6 +521,7 @@ class AdminService:
         odoo_uid: int,
         odoo_api_key: str,
         expires_at: datetime | None,
+        actor: str = ADMIN_ACTOR,
     ) -> dict[str, Any]:
         """Gan/xoay API key Odoo cho 1 scoped key. Write-only: plaintext chi
         di qua ma hoa AES-256-GCM; response + audit khong bao gio chua key."""
@@ -546,6 +564,7 @@ class AdminService:
                 status="BLOCKED",
                 deny_reason="ADMIN_MASTER_KEY chua cau hinh",
                 started=started,
+                actor=actor,
             )
             raise GovernedError(
                 ErrorCode.VALIDATION_ERROR,
@@ -561,6 +580,7 @@ class AdminService:
                 status="BLOCKED",
                 deny_reason="profile odoo_nh chua cau hinh - khong verify duoc uid",
                 started=started,
+                actor=actor,
             )
             raise GovernedError(
                 ErrorCode.VALIDATION_ERROR,
@@ -577,6 +597,7 @@ class AdminService:
                 deny_reason=f"verify uid that bai: {exc.message}",
                 error_code=exc.code,
                 started=started,
+                actor=actor,
             )
             raise GovernedError(
                 ErrorCode.VALIDATION_ERROR,
@@ -590,6 +611,7 @@ class AdminService:
                 status="BLOCKED",
                 deny_reason=f"odoo_uid khai {odoo_uid} != uid that {actual_uid}",
                 started=started,
+                actor=actor,
             )
             raise GovernedError(
                 ErrorCode.VALIDATION_ERROR,
@@ -619,10 +641,13 @@ class AdminService:
                 "expires_at": expires_at.isoformat(),
             },
             started=started,
+            actor=actor,
         )
         return self._cred_public(store.get(scoped_key_id, self._s.app_env))
 
-    def revoke_credential(self, *, scoped_key_id: str, reason: str = "") -> dict[str, Any]:
+    def revoke_credential(
+        self, *, scoped_key_id: str, reason: str = "", actor: str = ADMIN_ACTOR
+    ) -> dict[str, Any]:
         """Thu hoi credential: xoa khoi store - pf_* fail-closed ngay sau do."""
         started = time.monotonic()
         store = self._require_cred_store()
@@ -637,6 +662,7 @@ class AdminService:
             "credential_revoke",
             {"scoped_key_id": scoped_key_id, "reason": reason},
             started=started,
+            actor=actor,
         )
         return {"scoped_key_id": scoped_key_id, "revoked": True}
 
@@ -664,6 +690,7 @@ class AdminService:
         data_egress_policy: str,
         extractor_model: str,
         openrouter_api_key: str | None = None,
+        actor: str = ADMIN_ACTOR,
     ) -> dict[str, Any]:
         started = time.monotonic()
         if data_egress_policy not in ("local_only", "cloud_zdr"):
@@ -690,6 +717,7 @@ class AdminService:
                     status="BLOCKED",
                     deny_reason="ADMIN_MASTER_KEY chua cau hinh",
                     started=started,
+                    actor=actor,
                 )
                 raise GovernedError(
                     ErrorCode.VALIDATION_ERROR,
@@ -707,7 +735,7 @@ class AdminService:
                 openrouter_key_enc=key_enc,
                 openrouter_key_masked=key_masked,
                 openrouter_key_updated_at=key_updated_at,
-                updated_by=ADMIN_ACTOR,
+                updated_by=actor,
             )
         )
         self._apply_egress_live(data_egress_policy, extractor_model)
@@ -719,6 +747,7 @@ class AdminService:
                 "openrouter_key_updated": bool(openrouter_api_key),
             },
             started=started,
+            actor=actor,
         )
         return self.get_egress_config()
 
@@ -743,7 +772,7 @@ class AdminService:
             self._set_extractor(extractor)
             self._audit_logger.set_egress_provider(self._egress.check_provider(extractor.provider_name))
 
-    def test_zdr(self) -> dict[str, Any]:
+    def test_zdr(self, *, actor: str = ADMIN_ACTOR) -> dict[str, Any]:
         started = time.monotonic()
         if self._egress.policy == "local_only":
             result = {
@@ -760,6 +789,7 @@ class AdminService:
                 status="BLOCKED",
                 deny_reason=str(result["error"]),
                 started=started,
+                actor=actor,
             )
             return result
         cfg = resolve_egress_config(self._s, self._cfg_store)
@@ -773,6 +803,7 @@ class AdminService:
                 status="BLOCKED",
                 deny_reason=exc.message,
                 started=started,
+                actor=actor,
             )
             return {
                 "ok": False,
@@ -789,6 +820,7 @@ class AdminService:
                 status="BLOCKED",
                 deny_reason="chua co OPENROUTER_API_KEY",
                 started=started,
+                actor=actor,
             )
             return {
                 "ok": False,
@@ -811,6 +843,7 @@ class AdminService:
             status="SUCCESS" if result.get("ok") else "ERROR",
             deny_reason=str(result["error"]) if result.get("error") else None,
             started=started,
+            actor=actor,
         )
         return result
 
@@ -822,7 +855,7 @@ class AdminService:
 
         return demo_reset(settings, odoo_env=odoo_env)
 
-    def sandbox_reset(self) -> dict[str, Any]:
+    def sandbox_reset(self, *, actor: str = ADMIN_ACTOR) -> dict[str, Any]:
         started = time.monotonic()
         odoo_env: str | None = None
         if self._adapter is not None:
@@ -840,6 +873,7 @@ class AdminService:
                 deny_reason=reason,
                 error_code="ENV_LOCKED",
                 started=started,
+                actor=actor,
             )
             raise GovernedError(ErrorCode.POLICY_VIOLATION, f"ENV_LOCKED: {reason}")
         code = self._reset_fn(self._s, odoo_env)
@@ -849,6 +883,7 @@ class AdminService:
             decision="ALLOW",
             status="SUCCESS" if code == 0 else "ERROR",
             started=started,
+            actor=actor,
         )
         if code != 0:
             raise GovernedError(ErrorCode.INTERNAL_ERROR, f"demo reset exit code {code}")

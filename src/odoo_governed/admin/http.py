@@ -1,46 +1,44 @@
-"""Dang ky route Admin Console len FastMCP app (`/admin/*`).
+"""Dang ky route `/admin/api/*` len FastMCP app (server-to-server, HOANGDN-235).
+
+Admin Console khong con giao dien web trong service nay - UI la app Odoo
+`governed_admin` goi API qua backend addon; CLI `odoo-gov` la phuong an du
+phong khi Odoo sap.
 
 Bao mat bat buoc:
-- Moi `/admin/*` (tru trang login + asset login) yeu cau phien cookie ky.
-- API key chi nhan qua POST /admin/api/login (JSON body); tuyet doi cam qua
-  URL query. So sanh bang hmac.compare_digest.
-- Request doi trang thai (POST/PUT/DELETE) bat buoc CSRF header + cung origin.
-- CORS: khong cho origin ngoai (Origin khac host -> 403, khong cap header).
+- `Authorization: Bearer <ADMIN_API_KEY>` tren moi request, so sanh bang
+  hmac.compare_digest. ADMIN_API_KEY rong -> 503 fail-closed.
+- `X-Governed-Actor: <login>` bat buoc + validate; ghi vao audit_logs
+  (caller_id = `admin-console:<login>`).
+- API key tuyet doi cam qua URL query; rate limit per-IP cho lan xac thuc sai.
+- CORS: khong cap origin ngoai (Origin khac host -> 403, khong cap header).
 - Security header tren moi response /admin/*.
-- Rate limit login admin.
 """
 
 from __future__ import annotations
 
 import hmac
 import json
-import time
-from collections import deque
-from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
 from mcp.server.fastmcp import FastMCP
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
-from starlette.responses import JSONResponse, RedirectResponse, Response
+from starlette.responses import JSONResponse, Response
 
-from odoo_governed.admin.service import AdminService
-from odoo_governed.admin.sessions import (
-    CSRF_HEADER,
+from odoo_governed.admin.auth import (
+    ACTOR_HEADER,
     FORBIDDEN_QUERY_PARAMS,
-    SESSION_COOKIE,
-    issue_session,
-    verify_session,
+    AuthRateLimiter,
+    bearer_token,
+    parse_actor,
 )
+from odoo_governed.admin.service import ADMIN_ACTOR, AdminService
 from odoo_governed.admin.stores import AuditListFilters
 from odoo_governed.audit.export import parse_iso_utc
 from odoo_governed.config import Settings
 from odoo_governed.errors import ErrorCode, GovernedError
-
-WEB_DIR = Path(__file__).resolve().parent / "web"
 
 _SECURITY_HEADERS = {
     "Content-Security-Policy": (
@@ -54,22 +52,6 @@ _SECURITY_HEADERS = {
     "Cache-Control": "no-store",
 }
 
-_CONTENT_TYPES = {
-    ".html": "text/html; charset=utf-8",
-    ".css": "text/css; charset=utf-8",
-    ".js": "application/javascript; charset=utf-8",
-    ".svg": "image/svg+xml",
-    ".png": "image/png",
-    ".ico": "image/x-icon",
-}
-
-_LOGIN_RATE_MAX = 5
-_LOGIN_RATE_WINDOW_S = 60.0
-_MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
-
-# Asset khong can phien (trang login dung chung stylesheet).
-_PUBLIC_ASSETS = {"login.js", "admin.css"}
-
 _ERROR_STATUS = {
     ErrorCode.VALIDATION_ERROR: 400,
     ErrorCode.AUTH_DENIED: 401,
@@ -77,34 +59,6 @@ _ERROR_STATUS = {
     ErrorCode.POLICY_VIOLATION: 403,
     ErrorCode.INTERNAL_ERROR: 500,
 }
-
-
-class _LoginRateLimiter:
-    """Sliding-window limiter in-memory cho POST /admin/api/login (per IP)."""
-
-    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
-        self._hits: dict[str, deque[float]] = {}
-        self._clock = clock
-        self._last_sweep = clock()
-
-    def allow(self, ip: str) -> bool:
-        now = self._clock()
-        self._sweep(now)
-        window = self._hits.setdefault(ip, deque())
-        while window and now - window[0] >= _LOGIN_RATE_WINDOW_S:
-            window.popleft()
-        if len(window) >= _LOGIN_RATE_MAX:
-            return False
-        window.append(now)
-        return True
-
-    def _sweep(self, now: float) -> None:
-        """Don IP het hit trong window - tranh _hits phinh vo han."""
-        if now - self._last_sweep < _LOGIN_RATE_WINDOW_S:
-            return
-        self._last_sweep = now
-        for ip in [k for k, w in self._hits.items() if not w or now - w[-1] >= _LOGIN_RATE_WINDOW_S]:
-            del self._hits[ip]
 
 
 def _secure(resp: Response) -> Response:
@@ -128,18 +82,14 @@ def _governed_error(exc: GovernedError) -> JSONResponse:
 
 
 def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Settings) -> None:
-    """Gan toan bo route /admin/* vao FastMCP app (custom_route)."""
-    limiter = _LoginRateLimiter()
-    static_files = {p.name for p in WEB_DIR.iterdir() if p.is_file()} if WEB_DIR.is_dir() else set()
-
-    def _session(request: Request) -> dict[str, Any] | None:
-        return verify_session(request.cookies.get(SESSION_COOKIE, ""), settings.admin_api_key)
+    """Gan toan bo route /admin/api/* vao FastMCP app (custom_route)."""
+    limiter = AuthRateLimiter()
 
     def _reject_query_key(request: Request) -> JSONResponse | None:
         if FORBIDDEN_QUERY_PARAMS & set(request.query_params):
             return _error(
                 ErrorCode.VALIDATION_ERROR,
-                "API key qua URL query bi cam - dung POST /admin/api/login",
+                "API key qua URL query bi cam - dung Authorization: Bearer",
                 400,
             )
         return None
@@ -153,144 +103,60 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
             return _error(ErrorCode.POLICY_VIOLATION, "Origin khong cung host (CORS deny)", 403)
         return None
 
-    def _guard(request: Request) -> tuple[dict[str, Any] | None, JSONResponse | None]:
-        """Kiem tra session + CSRF + origin cho API da dang nhap."""
+    async def _guard(request: Request) -> tuple[str, JSONResponse | None]:
+        """Bearer + actor + origin cho moi request /admin/api/*.
+
+        Tra (caller_id audit, loi); caller_id rong khi co loi.
+        caller_id = `admin-console:<login Odoo>` khi hop le.
+        """
         if err := _reject_query_key(request):
-            return None, err
-        session = _session(request)
-        if session is None:
-            return None, _error(ErrorCode.AUTH_DENIED, "Chua dang nhap Admin Console", 401)
-        if request.method in _MUTATING:
-            if err := _check_origin(request):
-                return None, err
-            csrf = request.headers.get(CSRF_HEADER, "")
-            if not csrf or not hmac.compare_digest(csrf, session["csrf"]):
-                return None, _error("CSRF_FAILED", "Thieu/sai CSRF token", 403)
-        return session, None
-
-    async def _html(name: str) -> Response:
-        path = WEB_DIR / name
-        data = await run_in_threadpool(path.read_bytes)
-        return _secure(Response(data, media_type=_CONTENT_TYPES[".html"]))
-
-    # ---------- Pages ----------
-
-    @mcp.custom_route("/admin/login", methods=["GET"], include_in_schema=False)
-    async def admin_login_page(request: Request) -> Response:
-        if err := _reject_query_key(request):
-            return err
-        if _session(request) is not None:
-            return _secure(RedirectResponse("/admin/"))
-        return await _html("login.html")
-
-    @mcp.custom_route("/admin", methods=["GET"], include_in_schema=False)
-    @mcp.custom_route("/admin/", methods=["GET"], include_in_schema=False)
-    async def admin_index(request: Request) -> Response:
-        if err := _reject_query_key(request):
-            return err
-        if _session(request) is None:
-            return _secure(RedirectResponse("/admin/login"))
-        return await _html("index.html")
-
-    @mcp.custom_route("/admin/static/{name}", methods=["GET"], include_in_schema=False)
-    async def admin_static(request: Request) -> Response:
-        if err := _reject_query_key(request):
-            return err
-        name = str(request.path_params["name"])
-        if name not in static_files:
-            return _error("NOT_FOUND", "asset khong ton tai", 404)
-        # Asset trang login public; index.html + admin.js yeu cau phien.
-        if name not in _PUBLIC_ASSETS and _session(request) is None:
-            return _error(ErrorCode.AUTH_DENIED, "Chua dang nhap", 401)
-        path = WEB_DIR / name
-        data = await run_in_threadpool(path.read_bytes)
-        return _secure(
-            Response(
-                data,
-                media_type=_CONTENT_TYPES.get(path.suffix, "application/octet-stream"),
-            )
-        )
-
-    # ---------- Auth ----------
-
-    @mcp.custom_route("/admin/api/login", methods=["POST"], include_in_schema=False)
-    async def admin_login(request: Request) -> Response:
-        if err := _reject_query_key(request):
-            return err
-        ip = request.client.host if request.client else "unknown"
-        if not limiter.allow(ip):
-            return _error("RATE_LIMITED", "Qua nhieu lan dang nhap - thu lai sau", 429)
+            return "", err
+        if err := _check_origin(request):
+            return "", err
         if not settings.admin_api_key:
-            return _error(
+            return "", _error(
                 ErrorCode.INTERNAL_ERROR,
-                "ADMIN_API_KEY chua cau hinh - Admin Console bi khoa",
+                "ADMIN_API_KEY chua cau hinh - /admin/api/* bi khoa (fail-closed)",
                 503,
             )
-        try:
-            body = await request.json()
-        except ValueError:
-            body = {}
-        presented = str((body or {}).get("api_key", ""))
-        if not presented or not hmac.compare_digest(presented, settings.admin_api_key):
-            await run_in_threadpool(service.record_login, ok=False, detail="api key sai/thieu")
-            return _error(ErrorCode.AUTH_DENIED, "API key khong dung", 401)
-        token, payload = issue_session(settings.admin_api_key, ttl_s=settings.admin_session_ttl_s)
-        await run_in_threadpool(service.record_login, ok=True)
-        resp = _json(
-            {
-                "ok": True,
-                "csrf": payload["csrf"],
-                "key_fp": payload["kfp"],
-                "expires_at": payload["exp"],
-            }
-        )
-        resp.set_cookie(
-            SESSION_COOKIE,
-            token,
-            max_age=int(settings.admin_session_ttl_s),
-            path="/admin",
-            httponly=True,
-            samesite="strict",
-            secure=request.url.scheme == "https",
-        )
-        return resp
-
-    @mcp.custom_route("/admin/api/logout", methods=["POST"], include_in_schema=False)
-    async def admin_logout(request: Request) -> Response:
-        _s, err = _guard(request)
-        if err:
-            return err
-        await run_in_threadpool(service.record_logout)
-        resp = _json({"ok": True})
-        resp.delete_cookie(SESSION_COOKIE, path="/admin")
-        return resp
-
-    @mcp.custom_route("/admin/api/session", methods=["GET"], include_in_schema=False)
-    async def admin_session(request: Request) -> Response:
-        session, err = _guard(request)
-        if err or session is None:
-            return err or _error(ErrorCode.AUTH_DENIED, "Chua dang nhap", 401)
-        return _json(
-            {
-                "ok": True,
-                "csrf": session["csrf"],
-                "key_fp": session["kfp"],
-                "exp": session["exp"],
-            }
-        )
+        presented = bearer_token(request)
+        if not presented or not hmac.compare_digest(
+            presented.encode("utf-8"), settings.admin_api_key.encode("utf-8")
+        ):
+            ip = request.client.host if request.client else "unknown"
+            if not limiter.allow(ip):
+                return "", _error(
+                    "RATE_LIMITED",
+                    "Qua nhieu lan xac thuc sai - thu lai sau",
+                    429,
+                )
+            await run_in_threadpool(
+                service.record_auth_failure,
+                actor=parse_actor(request),
+                detail="bearer thieu/sai",
+            )
+            return "", _error(ErrorCode.AUTH_DENIED, "Bearer token khong dung", 401)
+        actor = parse_actor(request)
+        if actor is None:
+            return "", _error(
+                ErrorCode.VALIDATION_ERROR,
+                f"Thieu/sai header {ACTOR_HEADER} (login Odoo, toi da 64 ky tu)",
+                400,
+            )
+        return f"{ADMIN_ACTOR}:{actor}", None
 
     # ---------- API ----------
 
     @mcp.custom_route("/admin/api/overview", methods=["GET"], include_in_schema=False)
     async def api_overview(request: Request) -> Response:
-        _s, err = _guard(request)
+        _a, err = await _guard(request)
         if err:
             return err
         return _json({"ok": True, "data": await run_in_threadpool(service.overview)})
 
     @mcp.custom_route("/admin/api/killswitch", methods=["POST"], include_in_schema=False)
     async def api_killswitch(request: Request) -> Response:
-        _s, err = _guard(request)
+        actor, err = await _guard(request)
         if err:
             return err
         try:
@@ -300,6 +166,7 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
                 flag_key=str(body.get("flag_key", "")),
                 is_enabled=bool(body.get("is_enabled")),
                 reason=str(body.get("reason", "")),
+                actor=actor,
             )
             return _json({"ok": True, "data": result})
         except GovernedError as exc:
@@ -307,17 +174,17 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
 
     @mcp.custom_route("/admin/api/sandbox/reset", methods=["POST"], include_in_schema=False)
     async def api_sandbox_reset(request: Request) -> Response:
-        _s, err = _guard(request)
+        actor, err = await _guard(request)
         if err:
             return err
         try:
-            return _json({"ok": True, "data": await run_in_threadpool(service.sandbox_reset)})
+            return _json({"ok": True, "data": await run_in_threadpool(service.sandbox_reset, actor=actor)})
         except GovernedError as exc:
             return _governed_error(exc)
 
     @mcp.custom_route("/admin/api/audit-logs", methods=["GET"], include_in_schema=False)
     async def api_audit_logs(request: Request) -> Response:
-        _s, err = _guard(request)
+        _a, err = await _guard(request)
         if err:
             return err
         qp = request.query_params
@@ -344,14 +211,14 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
 
     @mcp.custom_route("/admin/api/audit-logs/export", methods=["POST"], include_in_schema=False)
     async def api_audit_export(request: Request) -> Response:
-        _s, err = _guard(request)
+        actor, err = await _guard(request)
         if err:
             return err
         try:
             body = await request.json()
             ts_from = parse_iso_utc(str(body.get("from", "")))
             ts_to = parse_iso_utc(str(body.get("to", "")))
-            result = await run_in_threadpool(service.export_audit, ts_from=ts_from, ts_to=ts_to)
+            result = await run_in_threadpool(service.export_audit, ts_from=ts_from, ts_to=ts_to, actor=actor)
         except GovernedError as exc:
             return _governed_error(exc)
         resp = Response(
@@ -366,14 +233,14 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
 
     @mcp.custom_route("/admin/api/keys", methods=["GET"], include_in_schema=False)
     async def api_keys_list(request: Request) -> Response:
-        _s, err = _guard(request)
+        _a, err = await _guard(request)
         if err:
             return err
         return _json({"ok": True, "data": await run_in_threadpool(service.list_keys)})
 
     @mcp.custom_route("/admin/api/keys", methods=["POST"], include_in_schema=False)
     async def api_keys_create(request: Request) -> Response:
-        _s, err = _guard(request)
+        actor, err = await _guard(request)
         if err:
             return err
         try:
@@ -385,6 +252,7 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
                 caller_id=str(body.get("caller_id", "")),
                 caller_role=str(body.get("caller_role", "")),
                 expires_at=expires_at,
+                actor=actor,
             )
             return _json({"ok": True, "data": result}, status=201)
         except GovernedError as exc:
@@ -392,7 +260,7 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
 
     @mcp.custom_route("/admin/api/keys/{key_id}/revoke", methods=["POST"], include_in_schema=False)
     async def api_keys_revoke(request: Request) -> Response:
-        _s, err = _guard(request)
+        actor, err = await _guard(request)
         if err:
             return err
         try:
@@ -404,6 +272,7 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
                 service.revoke_key,
                 key_id=str(request.path_params["key_id"]),
                 reason=str((body or {}).get("reason", "")),
+                actor=actor,
             )
             return _json({"ok": True, "data": result})
         except GovernedError as exc:
@@ -413,7 +282,7 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
 
     @mcp.custom_route("/admin/api/credentials", methods=["GET"], include_in_schema=False)
     async def api_credentials_list(request: Request) -> Response:
-        _s, err = _guard(request)
+        _a, err = await _guard(request)
         if err:
             return err
         try:
@@ -423,7 +292,7 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
 
     @mcp.custom_route("/admin/api/credentials", methods=["PUT"], include_in_schema=False)
     async def api_credentials_attach(request: Request) -> Response:
-        _s, err = _guard(request)
+        actor, err = await _guard(request)
         if err:
             return err
         try:
@@ -440,6 +309,7 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
                 odoo_uid=int((body or {}).get("odoo_uid") or 0),
                 odoo_api_key=str((body or {}).get("odoo_api_key", "")),
                 expires_at=expires_at,
+                actor=actor,
             )
             return _json({"ok": True, "data": result})
         except GovernedError as exc:
@@ -453,7 +323,7 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
         include_in_schema=False,
     )
     async def api_credentials_revoke(request: Request) -> Response:
-        _s, err = _guard(request)
+        actor, err = await _guard(request)
         if err:
             return err
         try:
@@ -465,6 +335,7 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
                 service.revoke_credential,
                 scoped_key_id=str(request.path_params["scoped_key_id"]),
                 reason=str((body or {}).get("reason", "")),
+                actor=actor,
             )
             return _json({"ok": True, "data": result})
         except GovernedError as exc:
@@ -472,14 +343,14 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
 
     @mcp.custom_route("/admin/api/egress-config", methods=["GET"], include_in_schema=False)
     async def api_egress_get(request: Request) -> Response:
-        _s, err = _guard(request)
+        _a, err = await _guard(request)
         if err:
             return err
         return _json({"ok": True, "data": await run_in_threadpool(service.get_egress_config)})
 
     @mcp.custom_route("/admin/api/egress-config", methods=["PUT"], include_in_schema=False)
     async def api_egress_put(request: Request) -> Response:
-        _s, err = _guard(request)
+        actor, err = await _guard(request)
         if err:
             return err
         try:
@@ -497,6 +368,7 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
                 data_egress_policy=str(body.get("data_egress_policy", "")),
                 extractor_model=str(body.get("extractor_model", "")),
                 openrouter_api_key=openrouter_key,
+                actor=actor,
             )
             return _json({"ok": True, "data": result})
         except GovernedError as exc:
@@ -504,17 +376,17 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
 
     @mcp.custom_route("/admin/api/egress-config/test-zdr", methods=["POST"], include_in_schema=False)
     async def api_test_zdr(request: Request) -> Response:
-        _s, err = _guard(request)
+        actor, err = await _guard(request)
         if err:
             return err
         try:
-            return _json({"ok": True, "data": await run_in_threadpool(service.test_zdr)})
+            return _json({"ok": True, "data": await run_in_threadpool(service.test_zdr, actor=actor)})
         except GovernedError as exc:
             return _governed_error(exc)
 
     @mcp.custom_route("/admin/api/policy", methods=["GET"], include_in_schema=False)
     async def api_policy(request: Request) -> Response:
-        _s, err = _guard(request)
+        _a, err = await _guard(request)
         if err:
             return err
         return _json({"ok": True, "data": await run_in_threadpool(service.policy_preview)})

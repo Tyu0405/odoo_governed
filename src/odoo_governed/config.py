@@ -57,7 +57,6 @@ class Settings(BaseSettings):
     # Master key ma hoa (AES-256-GCM) secret admin ghi vao DB - KHONG bao gio
     # luu plaintext. Thieu no -> Admin Console tu choi luu key (fail-closed).
     admin_master_key: SecretStr = Field(default=SecretStr(""), alias="ADMIN_MASTER_KEY")
-    admin_session_ttl_s: float = Field(default=8 * 3600.0, alias="ADMIN_SESSION_TTL_S")
 
     # --- Guardrails ---
     rate_limit_tier0_rpm: int = Field(default=60, alias="RATE_LIMIT_TIER0_RPM")

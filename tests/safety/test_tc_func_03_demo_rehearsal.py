@@ -4,8 +4,8 @@ Ban tu dong hoa chay tren CI: cung `run_rehearsal` ma `odoo-gov demo
 rehearse` dung, nhung `call` goi thang GovernedKernel in-memory
 (FakeExtractor + FakeOdooTransport filtered + InMemoryRagStore nap
 sop_docs) va `admin` goi /admin/api/* qua Starlette TestClient tren app
-that (login + CSRF + session cookie). Ban live tren sandbox that chay
-bang CLI (xem sandbox/DEMO_10MIN.md).
+that (Bearer ADMIN_API_KEY + X-Governed-Actor). Ban live tren sandbox that
+chay bang CLI (xem sandbox/DEMO_10MIN.md).
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from odoo_governed.audit.logger import AuditLogger, InMemoryAuditStore
 from odoo_governed.auth.keys import InMemoryKeyStore
 from odoo_governed.auth.provider import ApiKeyAuthProvider
 from odoo_governed.config import Settings
-from odoo_governed.demo.rehearsal import AdminSession, run_rehearsal
+from odoo_governed.demo.rehearsal import AdminClient, run_rehearsal
 from odoo_governed.egress.filter import EgressFilter
 from odoo_governed.errors import ErrorCode
 from odoo_governed.extract.extractor import FakeExtractor
@@ -126,7 +126,7 @@ def test_tc_func_03_demo_rehearsal(
                 flag, "sandbox", on, reason="rehearsal", actor="test"
             ),
             audit_count=lambda: len(audit_store.entries),
-            admin=AdminSession(client, settings.admin_api_key),
+            admin=AdminClient(client, settings.admin_api_key),
         )
     names = [seg.name for seg in results]
     assert names == ["bill", "rfq", "rag_rbac", "injection", "killswitch", "admin"]
@@ -136,7 +136,7 @@ def test_tc_func_03_demo_rehearsal(
 
 def test_admin_reset_403_on_prod(settings: Settings, kernel) -> None:
     """POST /admin/api/sandbox/reset tren prod -> 403 POLICY_VIOLATION
-    (fail-closed ngay ca khi da login hop le + CSRF dung)."""
+    (fail-closed ngay ca khi Bearer hop le + actor day du)."""
     prod = Settings(
         APP_ENV="prod",
         EXPECTED_ODOO_DB="odoo_prod",
@@ -154,9 +154,7 @@ def test_admin_reset_403_on_prod(settings: Settings, kernel) -> None:
     mcp = build_server(prod, kernel, admin=svc)
     client = TestClient(mcp.streamable_http_app(), base_url="http://testserver")
     with client:
-        admin = AdminSession(client, prod.admin_api_key)
-        resp = admin.login()
-        assert resp.status == 200
+        admin = AdminClient(client, prod.admin_api_key)
         resp = admin.request("POST", "/admin/api/sandbox/reset", {})
         assert resp.status == 403
         assert resp.json()["error"]["code"] == ErrorCode.POLICY_VIOLATION
