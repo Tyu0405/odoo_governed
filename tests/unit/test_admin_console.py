@@ -613,6 +613,25 @@ def test_audit_listing_and_filters(admin_env) -> None:
         assert r.json()["data"]["total"] == 1
 
 
+def test_overview_env_value_contract() -> None:
+    """API tra env='prod' (khong phai 'production') - JS env-pill dua vao day."""
+    settings = _settings(APP_ENV="prod", EXPECTED_ODOO_DB="odoo_prod")
+    rt = _runtime(settings)
+    service = build_admin_service(rt)
+    data = service.overview()
+    assert data["env"] == "prod"
+    assert data["prod_lock"] is False
+
+
+def test_admin_js_env_pill_compares_prod() -> None:
+    """Regression: admin.js phai so d.env === 'prod' (bug so 'production')."""
+    from odoo_governed.admin.http import WEB_DIR
+
+    js = (WEB_DIR / "admin.js").read_text(encoding="utf-8")
+    assert 'd.env === "prod"' in js
+    assert '=== "production"' not in js
+
+
 def test_audit_export_returns_gzip(admin_env) -> None:
     _s, _rt, _svc, _st, cli = admin_env
     with cli.client:

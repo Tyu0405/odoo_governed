@@ -254,9 +254,9 @@
   // ---------- chrome (env pill / conns / ks pill) ----------
   function renderChrome(d) {
     var env = $("env-pill");
-    env.className = "env-pill " + (d.env === "production" ? "env-prod" : "env-sandbox");
+    env.className = "env-pill " + (d.env === "prod" ? "env-prod" : "env-sandbox");
     env.textContent = "";
-    env.appendChild(document.createTextNode(d.env === "production" ? "PRODUCTION" : d.env.toUpperCase()));
+    env.appendChild(document.createTextNode(d.env === "prod" ? "PRODUCTION" : d.env.toUpperCase()));
     if (d.prod_lock) {
       var lock = el("span", "env-lock", "LOCKED");
       env.appendChild(document.createTextNode(" "));

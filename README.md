@@ -286,6 +286,14 @@ odoo-gov serve    # MCP_TRANSPORT=streamable-http (mac dinh port trong .env)
   `PROD_LOCK` bật. Mọi thao tác ghi `audit_logs` với
   `tool_tier='admin_control'`, actor `admin-console`, args đã redact.
 
+Giới hạn đã biết:
+
+- Logout chỉ xóa cookie phía client — session token là stateless và còn
+  hiệu lực tới khi hết hạn (`ADMIN_SESSION_TTL_S`). Để vô hiệu toàn bộ
+  phiên ngay lập tức, xoay `ADMIN_API_KEY` (mọi token cũ hết chữ ký hợp lệ).
+- Admin Console luôn bật khi server chạy `MCP_TRANSPORT=streamable-http`
+  (và yêu cầu `ADMIN_API_KEY` đã cấu hình để đăng nhập).
+
 ## Giấy phép
 
 MIT — xem [LICENSE](LICENSE).

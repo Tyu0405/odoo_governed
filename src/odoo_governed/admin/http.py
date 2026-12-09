@@ -151,7 +151,7 @@ def register_admin_routes(mcp: FastMCP, service: AdminService, settings: Setting
             if err := _check_origin(request):
                 return None, err
             csrf = request.headers.get(CSRF_HEADER, "")
-            if not csrf or csrf != session["csrf"]:
+            if not csrf or not hmac.compare_digest(csrf, session["csrf"]):
                 return None, _error("CSRF_FAILED", "Thieu/sai CSRF token", 403)
         return session, None
 
