@@ -177,6 +177,7 @@ class AdminService:
         reset_fn: Callable[[Settings, str | None], int] | None = None,
         zdr_transport: httpx.BaseTransport | None = None,
         credential_store: Any = None,
+        pf_resolver: Any = None,
     ) -> None:
         self._s = settings
         self._flags = flag_store
@@ -192,6 +193,7 @@ class AdminService:
         self._reset_fn = reset_fn or self._default_reset
         self._zdr_transport = zdr_transport
         self._cred_store = credential_store
+        self._pf_resolver = pf_resolver
 
     # ---------- audit ----------
 
@@ -549,6 +551,51 @@ class AdminService:
                 ErrorCode.VALIDATION_ERROR,
                 "ADMIN_MASTER_KEY chua cau hinh - tu choi luu credential (fail-closed)",
             )
+        # Verify uid that voi Odoo TRUOC khi luu: api key phai resolve ra dung
+        # odoo_uid da khai - sai key/sai uid thi tu choi gan (fail-closed).
+        if self._pf_resolver is None:
+            self._audit(
+                "credential_attach",
+                {"scoped_key_id": scoped_key_id, "odoo_login": odoo_login},
+                decision="DENY",
+                status="BLOCKED",
+                deny_reason="profile odoo_nh chua cau hinh - khong verify duoc uid",
+                started=started,
+            )
+            raise GovernedError(
+                ErrorCode.VALIDATION_ERROR,
+                "Profile odoo_nh chua cau hinh - khong verify duoc uid, tu choi gan credential",
+            )
+        try:
+            actual_uid = self._pf_resolver.verify_key_uid(odoo_api_key.strip())
+        except GovernedError as exc:
+            self._audit(
+                "credential_attach",
+                {"scoped_key_id": scoped_key_id, "odoo_login": odoo_login},
+                decision="DENY",
+                status="BLOCKED",
+                deny_reason=f"verify uid that bai: {exc.message}",
+                error_code=exc.code,
+                started=started,
+            )
+            raise GovernedError(
+                ErrorCode.VALIDATION_ERROR,
+                f"Khong verify duoc uid voi Odoo: {exc.message} - tu choi gan credential",
+            ) from exc
+        if actual_uid != odoo_uid:
+            self._audit(
+                "credential_attach",
+                {"scoped_key_id": scoped_key_id, "odoo_login": odoo_login},
+                decision="DENY",
+                status="BLOCKED",
+                deny_reason=f"odoo_uid khai {odoo_uid} != uid that {actual_uid}",
+                started=started,
+            )
+            raise GovernedError(
+                ErrorCode.VALIDATION_ERROR,
+                f"odoo_uid khai ({odoo_uid}) khong khop uid that cua key ({actual_uid})"
+                " - tu choi gan credential",
+            )
         rotating = store.get(scoped_key_id, self._s.app_env) is not None
         cred = UserOdooCredential(
             scoped_key_id=scoped_key_id,
@@ -560,6 +607,8 @@ class AdminService:
             expires_at=expires_at,
         )
         store.put(cred)
+        if self._pf_resolver is not None:
+            self._pf_resolver.invalidate(scoped_key_id)
         self._audit(
             "credential_rotate" if rotating else "credential_attach",
             {
@@ -582,6 +631,8 @@ class AdminService:
                 ErrorCode.VALIDATION_ERROR,
                 f"khong tim thay credential cho scoped key {scoped_key_id}",
             )
+        if self._pf_resolver is not None:
+            self._pf_resolver.invalidate(scoped_key_id)
         self._audit(
             "credential_revoke",
             {"scoped_key_id": scoped_key_id, "reason": reason},

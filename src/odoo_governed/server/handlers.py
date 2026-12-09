@@ -856,7 +856,7 @@ class Handlers:
 
     @staticmethod
     def _pf_client(session: PfSession) -> PfClient:
-        return PfClient(session.transport)
+        return PfClient(session.transport, uid=session.odoo_uid)
 
     def pf_get_state(self, ctx: CallerContext, args: dict[str, Any]) -> HandlerResult:
         session = self._pf_session(ctx)

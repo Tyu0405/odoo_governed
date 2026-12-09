@@ -355,8 +355,20 @@ cấm tuyệt đối — không có tool xóa/sửa giao dịch hay ví.
 Admin gắn/thu hồi credential cho từng scoped key tại Admin Console (mục
 **User Odoo Credentials** trong màn hình Scoped MCP API Keys) hoặc qua
 `PUT/GET /admin/api/credentials` + `POST /admin/api/credentials/{id}/revoke`.
-Key là write-only: GET chỉ trả dạng masked, mọi thao tác ghi audit
+Attach **verify uid với Odoo ngay** (`context_get`) trước khi lưu — lệch
+hoặc lỗi thì từ chối gắn. Revoke/rotate gọi `resolver.invalidate` ngay lập
+tức: lời gọi tiếp theo bị từ chối, không chờ hết TTL cache. Key là
+write-only: GET chỉ trả dạng masked, mọi thao tác ghi audit
 `admin_control`.
+
+**Ghi chú bảo mật (kênh `odoo_nh`):** traffic `pf_*` đi thẳng tới Odoo bằng
+JSON-2 — đây là kênh ERP, **không đi qua `EgressFilter`** (vốn chỉ chặn
+các kênh gọi LLM/cloud). Giả định "record rule Odoo `user_id = uid` chặn
+cross-user" cũng **không còn là điểm tin cậy duy nhất**: phía MCP, mọi
+`search_read`/`read`/`search_count` trên `pf.*` luôn được AND thêm domain
+`('user_id','=',uid đã verify)` và lọc lại từng row trả về theo `user_id`
+trước khi trả cho caller — record rule cấu hình sai cũng không lộ dữ liệu.
+Cache giải mã key giới hạn TTL (≤3s) và số entry (≤256), có evict.
 
 #### User tạo API key Odoo có thời hạn
 

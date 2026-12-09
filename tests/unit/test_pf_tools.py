@@ -42,6 +42,7 @@ MASTER = "test-master-key-pf-0001"
 KEY_PF_A = "ogk_test_pf_user_a_001"
 KEY_PF_B = "ogk_test_pf_user_b_001"
 ODOO_KEY_A = "odoo-api-key-user-a"  # gia - chi de test
+ODOO_KEY_A2 = "odoo-api-key-user-a-rot"  # key da xoay cua user A
 ODOO_KEY_B = "odoo-api-key-user-b"  # gia - chi de test
 UID_A = 7
 UID_B = 8
@@ -77,7 +78,7 @@ def _pf_key_record(key: str, key_id: str, caller: str) -> ApiKeyRecord:
 def pf_backend() -> FakeUserOdooBackend:
     """Hai user Odoo hoan toan tách biet, moi user 1 wallet + categories."""
     return FakeUserOdooBackend(
-        api_keys={ODOO_KEY_A: UID_A, ODOO_KEY_B: UID_B},
+        api_keys={ODOO_KEY_A: UID_A, ODOO_KEY_A2: UID_A, ODOO_KEY_B: UID_B},
         fixtures={
             "pf.wallet": [
                 {
@@ -198,22 +199,26 @@ def _attach(
 
 
 @pytest.fixture
-def pf_kernel(
-    settings,
-    pf_key_store,
-    pf_backend,
-    pf_cred_store,
-    audit_store,
-    flag_store,
-    job_store,
-) -> GovernedKernel:
-    """Kernel + pf_resolver tren FakeUserOdooBackend (khong Odoo that)."""
-    resolver = PfCredentialResolver(
+def pf_resolver(pf_cred_store, pf_backend) -> PfCredentialResolver:
+    return PfCredentialResolver(
         store=pf_cred_store,
         master_key=lambda: MASTER,
         transport_factory=pf_backend.transport_for,
         cache_ttl_s=3.0,
     )
+
+
+@pytest.fixture
+def pf_kernel(
+    settings,
+    pf_key_store,
+    pf_backend,
+    pf_resolver,
+    audit_store,
+    flag_store,
+    job_store,
+) -> GovernedKernel:
+    """Kernel + pf_resolver tren FakeUserOdooBackend (khong Odoo that)."""
     egress = EgressFilter("local_only")
     killswitch = KillSwitch(flag_store, cache_ttl=0.0)
     handlers = Handlers(
@@ -225,7 +230,7 @@ def pf_kernel(
         egress=egress,
         scanner=InjectionScanner(),
         policy=load_policy(POLICY_PATH),
-        pf_resolver=resolver,
+        pf_resolver=pf_resolver,
     )
     return GovernedKernel(
         settings=settings,
@@ -502,7 +507,7 @@ def test_pf_resolve_fail_closed_without_master_key(
 
 
 @pytest.fixture
-def pf_admin_service(settings, pf_key_store, pf_cred_store, audit_store, flag_store):
+def pf_admin_service(settings, pf_key_store, pf_cred_store, audit_store, flag_store, pf_resolver):
     return AdminService(
         settings=settings,
         flag_store=flag_store,
@@ -513,6 +518,7 @@ def pf_admin_service(settings, pf_key_store, pf_cred_store, audit_store, flag_st
         killswitch=KillSwitch(flag_store, cache_ttl=0.0),
         egress=EgressFilter("local_only"),
         credential_store=pf_cred_store,
+        pf_resolver=pf_resolver,
     )
 
 
@@ -579,3 +585,174 @@ def test_admin_credential_ops_audited(pf_admin_service, audit_store):
         if e.tool_name.startswith("credential_"):
             assert e.tool_tier == "admin_control"
             assert ODOO_KEY_A not in str(e.sanitized_args)
+
+
+# ---------- Review fixes: cache bounded + invalidate + uid verify + uid filter ----------
+
+
+def test_admin_attach_verifies_uid_mismatch(pf_admin_service, pf_cred_store):
+    """Key giai ra uid 7 nhung khai odoo_uid=8 -> tu choi gan, khong luu gi."""
+    with pytest.raises(GovernedError, match="khong khop"):
+        pf_admin_service.attach_credential(
+            scoped_key_id="kid-pf-a",
+            odoo_login="a@b.c",
+            odoo_uid=UID_B,
+            odoo_api_key=ODOO_KEY_A,  # key nay resolve ra uid 7, khong phai 8
+            expires_at=FUTURE,
+        )
+    assert pf_cred_store.get("kid-pf-a", "sandbox") is None
+
+
+def test_admin_attach_unknown_odoo_key_rejected(pf_admin_service, pf_cred_store):
+    """Key Odoo khong hop le (backend 401) -> verify fail -> tu choi gan."""
+    with pytest.raises(GovernedError):
+        pf_admin_service.attach_credential(
+            scoped_key_id="kid-pf-a",
+            odoo_login="a@b.c",
+            odoo_uid=UID_A,
+            odoo_api_key="odoo-key-khong-ton-tai",
+            expires_at=FUTURE,
+        )
+    assert pf_cred_store.get("kid-pf-a", "sandbox") is None
+
+
+def test_admin_attach_without_resolver_denied(settings, pf_key_store, pf_cred_store, audit_store, flag_store):
+    """Khong co resolver (odoo_nh chua cau hinh) -> attach fail-closed."""
+    svc = AdminService(
+        settings=settings,
+        flag_store=flag_store,
+        audit_logger=AuditLogger(audit_store),
+        audit_reader=InMemoryAuditReader(audit_store),
+        key_store=pf_key_store,
+        egress_config_store=InMemoryEgressConfigStore(),
+        killswitch=KillSwitch(flag_store, cache_ttl=0.0),
+        egress=EgressFilter("local_only"),
+        credential_store=pf_cred_store,
+        pf_resolver=None,
+    )
+    with pytest.raises(GovernedError, match="odoo_nh"):
+        svc.attach_credential(
+            scoped_key_id="kid-pf-a",
+            odoo_login="a@b.c",
+            odoo_uid=UID_A,
+            odoo_api_key=ODOO_KEY_A,
+            expires_at=FUTURE,
+        )
+
+
+def test_revoke_invalidates_cache_immediately(pf_kernel, pf_admin_service, pf_resolver):
+    """Revoke xong -> loi goi tiep theo bi tu choi NGAY, khong cho het TTL cache."""
+    pf_admin_service.attach_credential(
+        scoped_key_id="kid-pf-a",
+        odoo_login="a@b.c",
+        odoo_uid=UID_A,
+        odoo_api_key=ODOO_KEY_A,
+        expires_at=FUTURE,
+    )
+    ok = invoke(pf_kernel, KEY_PF_A, "pf_get_state", {"month": "2026-12"})
+    assert ok["ok"] is True
+    assert "kid-pf-a" in pf_resolver._decrypt_cache  # plaintext da duoc cache
+    pf_admin_service.revoke_credential(scoped_key_id="kid-pf-a", reason="offboard")
+    assert "kid-pf-a" not in pf_resolver._decrypt_cache  # invalidate ngay
+    denied = invoke(pf_kernel, KEY_PF_A, "pf_get_state", {"month": "2026-12"})
+    assert denied["ok"] is False
+    assert denied["error"]["code"] == "AUTH_DENIED"
+
+
+def test_rotate_invalidates_cache(pf_admin_service, pf_resolver, pf_cred_store):
+    """Rotate credential -> cache plaintext cu bi invalidate ngay."""
+    pf_admin_service.attach_credential(
+        scoped_key_id="kid-pf-a",
+        odoo_login="a@b.c",
+        odoo_uid=UID_A,
+        odoo_api_key=ODOO_KEY_A,
+        expires_at=FUTURE,
+    )
+    ctx = ApiKeyAuthProvider(pf_admin_service._keys).resolve(KEY_PF_A, "sandbox")
+    pf_resolver.resolve(ctx)
+    assert "kid-pf-a" in pf_resolver._decrypt_cache
+    pf_admin_service.attach_credential(  # rotate = attach lai tren cung scoped key
+        scoped_key_id="kid-pf-a",
+        odoo_login="a@b.c",
+        odoo_uid=UID_A,
+        odoo_api_key=ODOO_KEY_A2,  # key moi van resolve ra uid 7
+        expires_at=FUTURE,
+    )
+    assert "kid-pf-a" not in pf_resolver._decrypt_cache
+
+
+def test_decrypt_cache_bounded_by_max_entries(pf_cred_store, pf_backend, pf_key_store):
+    """Cache co gioi han: khi day, entry cu nhat bi evict."""
+    resolver = PfCredentialResolver(
+        store=pf_cred_store,
+        master_key=lambda: MASTER,
+        transport_factory=pf_backend.transport_for,
+        cache_ttl_s=60.0,
+        cache_max_entries=2,
+    )
+    pf_key_store.insert_key(_pf_key_record("ogk_test_pf_user_c_01", "kid-pf-c", "user-c"))
+    for kid, uid, key in (
+        ("kid-pf-a", UID_A, ODOO_KEY_A),
+        ("kid-pf-b", UID_B, ODOO_KEY_B),
+    ):
+        _attach(pf_cred_store, kid, uid=uid, odoo_key=key)
+    _attach(pf_cred_store, "kid-pf-c", uid=UID_A, odoo_key=ODOO_KEY_A)
+    auth = ApiKeyAuthProvider(pf_key_store)
+    for key in (KEY_PF_A, KEY_PF_B, "ogk_test_pf_user_c_01"):
+        resolver.resolve(auth.resolve(key, "sandbox"))
+    assert len(resolver._decrypt_cache) == 2
+    assert "kid-pf-a" not in resolver._decrypt_cache  # cu nhat bi evict
+    assert "kid-pf-c" in resolver._decrypt_cache
+
+
+def test_decrypt_cache_ttl_eviction(pf_cred_store, pf_backend):
+    """Entry qua TTL bi don sach tren lan ghi cache tiep theo."""
+    now = [1000.0]
+    resolver = PfCredentialResolver(
+        store=pf_cred_store,
+        master_key=lambda: MASTER,
+        transport_factory=pf_backend.transport_for,
+        cache_ttl_s=3.0,
+        cache_max_entries=10,
+        clock=lambda: now[0],
+    )
+    resolver._cache_put("kid-old", now[0], "tok-old", "plain-old")
+    now[0] += 10.0  # qua TTL
+    resolver._cache_put("kid-new", now[0], "tok-new", "plain-new")
+    assert "kid-old" not in resolver._decrypt_cache
+    assert "kid-new" in resolver._decrypt_cache
+
+
+def test_read_filtered_when_record_rule_broken(pf_backend):
+    """Fake backend co tinh 'leak' (record rule sai): tra ve du lieu moi user.
+    Lop loc phia MCP van phai loai row user khac."""
+    pf_backend.leak = True
+    from odoo_governed.adapters.odoo.pf_client import PfClient
+
+    client = PfClient(pf_backend.transport_for(ODOO_KEY_A), uid=UID_A)
+    wallets = client.list_wallets()
+    assert {w["id"] for w in wallets} == {1}  # wallet id=2 (uid 8) bi loai
+    txs = client.list_transactions("2026-12")
+    assert {t["id"] for t in txs} == {100}  # tx id=200 (uid 8) bi loai
+    cats = client.list_categories()
+    assert {c["id"] for c in cats} == {10, 11}
+    # Domain gui len backend AND them user_id=uid
+    pf_domains = [d for m, d in pf_backend.domains if m.startswith("pf.")]
+    assert pf_domains and all(["user_id", "=", UID_A] in d for d in pf_domains)
+
+
+def test_read_and_search_count_also_uid_guarded(pf_backend):
+    """read + search_count tren pf.* cung chiu lop phong thu uid."""
+    pf_backend.leak = True
+    from odoo_governed.adapters.odoo.pf_client import PfClient
+
+    client = PfClient(pf_backend.transport_for(ODOO_KEY_A), uid=UID_A)
+    rows = client.read("pf.transaction", [100, 200], ["id", "amount"])
+    assert {r["id"] for r in rows} == {100}
+    # search_count: domain user_id=uid da inject (khong loc duoc scalar -
+    # record rule dung se chi dem row cua user; leak mode kiem chung domain).
+    client.search_count("pf.transaction", [])
+    assert ["user_id", "=", UID_A] in pf_backend.domains[-1][1]
+    # Khong co uid -> doc pf.* bi chan (fail-closed)
+    with pytest.raises(GovernedError):
+        PfClient(pf_backend.transport_for(ODOO_KEY_A)).list_wallets()

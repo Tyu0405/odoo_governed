@@ -65,6 +65,7 @@ class Runtime:
     handlers: Handlers
     policy: PolicyEngine
     credential_store: Any
+    pf_resolver: Any
 
 
 def build_runtime(
@@ -230,6 +231,7 @@ def build_runtime(
         handlers=handlers,
         policy=policy,
         credential_store=credential_store,
+        pf_resolver=pf_resolver,
     )
 
 
@@ -332,4 +334,5 @@ def build_admin_service(runtime: Runtime) -> AdminService:
         policy=runtime.policy,
         set_extractor=runtime.handlers.set_extractor,
         credential_store=runtime.credential_store,
+        pf_resolver=runtime.pf_resolver,
     )
