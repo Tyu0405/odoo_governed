@@ -31,6 +31,8 @@ class Settings(BaseSettings):
 
     # --- Service PostgreSQL (pgvector + audit + control) ---
     database_url: str = Field(default="", alias="DATABASE_URL")
+    # Tai khoan chi-SELECT cho `odoo-gov audit export`; fallback DATABASE_URL.
+    audit_export_database_url: str = Field(default="", alias="AUDIT_EXPORT_DATABASE_URL")
 
     # --- Odoo JSON-2 API (service user, least-privilege) ---
     odoo_base_url: str = Field(default="", alias="ODOO_BASE_URL")
