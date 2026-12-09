@@ -70,7 +70,7 @@ def _svc(store: PostgresRagStore, embedder: DeterministicFakeEmbedding) -> RagSe
 
 def test_seed_docs_ingested(store: PostgresRagStore) -> None:
     docs = store.list_documents("sandbox")
-    assert len(docs) >= 7  # 3 sop + 4 documents
+    assert len(docs) >= 10  # 6 sop + 4 documents
     assert store.count_chunks("sandbox") > 0
     by_title = {d.meta.title: d for d in docs}
     assert any("Chinh sach duyet chi" in t for t in by_title)
@@ -81,7 +81,7 @@ def test_ingest_idempotent_no_duplicates(
 ) -> None:
     n_docs = len(store.list_documents("sandbox"))
     rep = ingest_directory(store, embedder, SEED_DIR / "sop_docs", env="sandbox")
-    assert rep.inserted == 0 and rep.skipped == 3
+    assert rep.inserted == 0 and rep.skipped == 6
     assert len(store.list_documents("sandbox")) == n_docs
 
 
