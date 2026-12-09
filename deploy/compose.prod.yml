@@ -4,7 +4,8 @@
 # Service chi noi vao Odoo qua JSON-2 API (service user svc_odoo_governed)
 # va dung DB rieng `odoo_gov_prod` (pgvector + audit) o day.
 #
-# Khong publish cong DB; MCP chi bind 127.0.0.1 (remote qua VPN/Reverse Proxy TLS).
+# Khong publish cong DB; MCP bind 0.0.0.0 TRONG container nhung chi publish
+# 127.0.0.1 cua host (remote qua VPN/Reverse Proxy TLS).
 # Secret qua env_file .env.prod (gitignored) - KHONG hardcode trong file nay.
 
 name: odoo-gov-prod
@@ -56,7 +57,9 @@ services:
       ODOO_API_MODE: json2
       DATA_EGRESS_POLICY: local_only
       MCP_TRANSPORT: streamable-http
-      MCP_HOST: 127.0.0.1
+      # Phai bind 0.0.0.0 BEN TRONG container: bind 127.0.0.1 thi cong
+      # publish 127.0.0.1:8000:8000 cua host khong toi duoc service.
+      MCP_HOST: 0.0.0.0
       MCP_PORT: "8000"
       HF_HOME: /data/hf
     # user khong root (trung USER app uid 10001 trong Dockerfile) - ghi ro
@@ -80,7 +83,9 @@ services:
       - "127.0.0.1:8000:8000"
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz',timeout=3)"]
+      # Probe dia chi non-loopback (IP container tren mang gov): neu app bi
+      # bind 127.0.0.1 thi check nay DO (bat duoc loi publish bi che).
+      test: ["CMD", "python", "-c", "import socket,urllib.request;ip=socket.gethostbyname(socket.gethostname());urllib.request.urlopen(f'http://{ip}:8000/healthz',timeout=3)"]
       interval: 10s
       timeout: 5s
       start_period: 20s

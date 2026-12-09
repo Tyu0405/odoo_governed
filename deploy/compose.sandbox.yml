@@ -114,7 +114,8 @@ services:
       - mcp-hf-cache:/data/hf
     restart: unless-stopped
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz',timeout=3)"]
+      # Probe IP container (non-loopback) de bat duoc loi bind 127.0.0.1.
+      test: ["CMD", "python", "-c", "import socket,urllib.request;ip=socket.gethostbyname(socket.gethostname());urllib.request.urlopen(f'http://{ip}:8000/healthz',timeout=3)"]
       interval: 10s
       timeout: 5s
       start_period: 20s

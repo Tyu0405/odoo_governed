@@ -79,16 +79,32 @@ class HttpRateLimitMiddleware:
         rpm: int = 240,
         path: str = "/mcp",
         clock: Callable[[], float] = time.monotonic,
+        max_clients: int = 10_000,
     ) -> None:
         self.app = app
         self._rpm = max(1, rpm)
         self._path = path
         self._clock = clock
+        self._max_clients = max(1, max_clients)
         self._hits: dict[str, deque[float]] = {}
+
+    def _sweep(self, now: float) -> None:
+        """Don client het window - _hits khong duoc tang vo han (RAM)."""
+        stale = [c for c, w in self._hits.items() if not w or now - w[-1] >= 60.0]
+        for c in stale:
+            del self._hits[c]
 
     def _allowed(self, client: str) -> bool:
         now = self._clock()
-        window = self._hits.setdefault(client, deque())
+        if len(self._hits) >= self._max_clients:
+            self._sweep(now)
+        window = self._hits.get(client)
+        if window is None:
+            if len(self._hits) >= self._max_clients:
+                # Bang day sau khi sweep: fail-closed cho client moi (thua huong
+                # lock-out tam thoi con hon cho _hits phinh vo han).
+                return False
+            window = self._hits[client] = deque()
         while window and now - window[0] >= 60.0:
             window.popleft()
         if len(window) >= self._rpm:

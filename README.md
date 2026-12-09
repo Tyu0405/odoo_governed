@@ -121,6 +121,9 @@ chạy trên CI kèm job Postgres/pgvector thật.
   tag không sửa/xóa được bởi svc.
 - `ir.attachment`/`mail.message`: svc chỉ create (message chỉ khi
   `partner_ids` rỗng = không gửi email).
+- Rate limit HTTP trên `/mcp` đếm theo IP client trong ASGI scope: chạy sau
+  reverse proxy thì mọi request cùng IP proxy — cần cấu hình trusted proxy /
+  `X-Forwarded-For` sau (chưa triển khai).
 
 ### Lộ trình ngắn
 

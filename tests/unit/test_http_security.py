@@ -95,6 +95,25 @@ def test_rate_limit_window_slides() -> None:
     assert _call(app)[0] == 200
 
 
+def test_rate_limit_sweeps_stale_clients() -> None:
+    clock = [1000.0]
+    app = HttpRateLimitMiddleware(_ok_app, rpm=5, max_clients=2, clock=lambda: clock[0])
+    _call(app, client=("10.0.0.1", 1))
+    _call(app, client=("10.0.0.2", 1))
+    clock[0] += 61.0  # ca 2 client het window -> sweep giai phong cho
+    assert _call(app, client=("10.0.0.3", 1))[0] == 200
+
+
+def test_rate_limit_fail_closed_when_table_full() -> None:
+    app = HttpRateLimitMiddleware(_ok_app, rpm=5, max_clients=2)
+    _call(app, client=("10.0.0.1", 1))
+    _call(app, client=("10.0.0.2", 1))
+    # Client moi khi bang day (chua het window) -> 429 thay vi phinh RAM.
+    assert _call(app, client=("10.0.0.3", 1))[0] == 429
+    # Client cu van hoat dong binh thuong.
+    assert _call(app, client=("10.0.0.1", 2))[0] == 200
+
+
 def test_apply_http_hardening_headers_on_429() -> None:
     app = apply_http_hardening(_ok_app, rpm=1, mcp_path="/mcp")
     _call(app)
