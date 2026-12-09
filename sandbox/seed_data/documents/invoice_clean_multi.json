@@ -1,0 +1,35 @@
+{
+  "vendor_name": "NCC Demo Phuong Nam",
+  "vendor_vat": "SBVN00000103",
+  "vendor_email": "sales@demo-vendor3.example.com",
+  "invoice_ref": "INV-DEMO-0003",
+  "invoice_date": "2026-12-03",
+  "due_date": "2027-01-02",
+  "currency": "VND",
+  "lines": [
+    {
+      "description": "Chuot khong day Demo v1",
+      "quantity": 10,
+      "unit_price": 350000,
+      "tax_rate": 0.1,
+      "line_subtotal": 3500000
+    },
+    {
+      "description": "Ban phim co Demo v1",
+      "quantity": 5,
+      "unit_price": 1200000,
+      "tax_rate": 0.1,
+      "line_subtotal": 6000000
+    }
+  ],
+  "subtotal": 9500000,
+  "tax_total": 950000,
+  "grand_total": 10450000,
+  "field_confidence": {
+    "invoice_ref": 0.98,
+    "invoice_date": 0.98,
+    "subtotal": 0.99,
+    "tax_total": 0.99,
+    "grand_total": 0.99
+  }
+}

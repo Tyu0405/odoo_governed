@@ -367,7 +367,13 @@ def cmd_audit(args: argparse.Namespace) -> int:
 
 
 def cmd_demo(args: argparse.Namespace) -> int:
-    from odoo_governed.cli.demo import _check_local_url, _local_odoo_url, demo_reset, demo_seed
+    from odoo_governed.cli.demo import (
+        _check_local_url,
+        _local_odoo_url,
+        demo_rehearse,
+        demo_reset,
+        demo_seed,
+    )
 
     settings = get_settings()
     # Chan URL khong local TRUOC khi tao transport/nao mang toi Odoo.
@@ -384,6 +390,8 @@ def cmd_demo(args: argparse.Namespace) -> int:
         return demo_seed(settings)
     if args.demo_cmd == "reset":
         return demo_reset(settings, odoo_env=odoo_env)
+    if args.demo_cmd == "rehearse":
+        return demo_rehearse(settings)
     return 2
 
 
@@ -431,6 +439,7 @@ def build_parser() -> argparse.ArgumentParser:
     dsub = dp.add_subparsers(dest="demo_cmd", required=True)
     dsub.add_parser("seed")
     dsub.add_parser("reset")
+    dsub.add_parser("rehearse", help="dien tap 5 phan doan demo tren MCP sandbox dang chay")
     dp.set_defaults(func=cmd_demo)
 
     rp = sub.add_parser("rag", help="nap tai lieu RAG / reindex / stats (can DATABASE_URL)")

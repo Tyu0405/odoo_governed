@@ -1,0 +1,25 @@
+{
+  "company_name": "Cong ty Demo Epsilon",
+  "contact_name": "Nguyen Van Demo",
+  "email": "contact5@demo-customer5.example.com",
+  "phone": "+84900000005",
+  "summary": "Bao gia 10 man hinh SKU-104, kem 3 bo phu kien SKU-8888.",
+  "requested_items": [
+    {
+      "sku_or_name": "SKU-104",
+      "quantity": 10,
+      "notes": null
+    },
+    {
+      "sku_or_name": "SKU-8888",
+      "quantity": 3,
+      "notes": null
+    }
+  ],
+  "requested_delivery_date": "2027-01-05",
+  "budget": null,
+  "field_confidence": {
+    "company_name": 0.97,
+    "email": 0.99
+  }
+}

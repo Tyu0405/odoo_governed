@@ -1,6 +1,6 @@
 {
   "vendor_name": "NCC Demo Song Lam",
-  "vendor_vat": "SB-VN00000102",
+  "vendor_vat": "SBVN00000102",
   "vendor_email": "sales@demo-vendor2.example.com",
   "invoice_ref": "INV-DEMO-0002",
   "invoice_date": "2026-12-02",
@@ -19,10 +19,10 @@
   "tax_total": 1560000,
   "grand_total": 18000000,
   "field_confidence": {
-    "invoice_ref": 0.95,
-    "invoice_date": 0.95,
-    "subtotal": 0.95,
-    "tax_total": 0.95,
-    "grand_total": 0.95
+    "invoice_ref": 0.98,
+    "invoice_date": 0.98,
+    "subtotal": 0.99,
+    "tax_total": 0.99,
+    "grand_total": 0.99
   }
 }

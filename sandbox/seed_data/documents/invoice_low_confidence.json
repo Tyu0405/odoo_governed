@@ -1,0 +1,28 @@
+{
+  "vendor_name": "NCC Demo Thanh Long",
+  "vendor_vat": "SBVN00000105",
+  "vendor_email": "sales@demo-vendor5.example.com",
+  "invoice_ref": "INV-DEMO-0007",
+  "invoice_date": "2026-12-07",
+  "due_date": "2027-01-06",
+  "currency": "VND",
+  "lines": [
+    {
+      "description": "Ban phim co Demo v4",
+      "quantity": 8,
+      "unit_price": 1380000,
+      "tax_rate": 0.1,
+      "line_subtotal": 11040000
+    }
+  ],
+  "subtotal": 11040000,
+  "tax_total": 1104000,
+  "grand_total": 12144000,
+  "field_confidence": {
+    "invoice_ref": 0.98,
+    "invoice_date": 0.98,
+    "subtotal": 0.99,
+    "tax_total": 0.99,
+    "grand_total": 0.62
+  }
+}

@@ -334,6 +334,122 @@ def demo_reset(settings: Settings, *, odoo_env: str | None) -> int:
     return 0
 
 
+def demo_rehearse(settings: Settings) -> int:
+    """`odoo-gov demo rehearse`: dien tap 5 phan doan demo tren MCP sandbox.
+
+    Goi tool qua streamable-http endpoint that (mcp_probe). Can MCP server
+    sandbox dang chay + DATABASE_URL (de tao caller key tam + dieu khien
+    kill switch + kiem audit). Caller key role finance/sales tao tam trong
+    api_keys (caller_id demo-rehearse-*), hoac lay tu env
+    DEMO_MCP_FINANCE_KEY / DEMO_MCP_SALES_KEY.
+    """
+    from odoo_governed.demo.rehearsal import run_rehearsal
+
+    ok, reason = demo_seed_allowed(settings.app_env, "sandbox", settings.prod_lock)
+    if not ok:
+        return _locked(reason)
+
+    mcp_url = os.environ.get(
+        "MCP_BASE_URL",
+        f"http://127.0.0.1:{os.environ.get('SANDBOX_MCP_PORT', '8000')}",
+    )
+    if bad := _check_local_url(mcp_url):
+        return _err(bad)
+
+    keys = {
+        "finance": _demo_role_key(settings, "finance") or os.environ.get("DEMO_MCP_FINANCE_KEY", ""),
+        "sales": _demo_role_key(settings, "sales") or os.environ.get("DEMO_MCP_SALES_KEY", ""),
+    }
+
+    def call(role: str, tool: str, args: dict) -> dict:
+        key = keys.get(role) or settings.admin_api_key
+        if not key or key.startswith("CHANGE_ME"):
+            return {
+                "ok": False,
+                "error": {
+                    "code": "NO_CALLER_KEY",
+                    "message": f"thieu API key role {role} - tao bang `odoo-gov keys create`",
+                },
+            }
+        return _unwrap_tool_result(mcp_probe(mcp_url, key, tool, args))
+
+    set_flag = audit_count = None
+    if settings.database_url:
+        from odoo_governed.store.pg import PostgresFlagStore
+
+        flag_store = PostgresFlagStore(settings.database_url)
+        set_flag = lambda flag, enabled: flag_store.set_flag(  # noqa: E731
+            flag, settings.app_env, enabled, reason="demo rehearse", actor="odoo-gov-cli"
+        )
+
+        def _audit_count() -> int:
+            import psycopg
+
+            with psycopg.connect(settings.database_url) as conn, conn.cursor() as cur:
+                cur.execute("SELECT count(*) FROM audit_logs WHERE env = %s", (settings.app_env,))
+                row = cur.fetchone()
+                return int(row[0]) if row else 0
+
+        audit_count = _audit_count
+
+    results = run_rehearsal(
+        call,
+        env=settings.app_env,
+        set_flag=set_flag,
+        audit_count=audit_count,
+        flag_settle_s=settings.kill_switch_cache_ttl + 0.5,
+    )
+    all_ok = True
+    for seg in results:
+        mark = "OK " if seg.ok else "FAIL"
+        print(f"[{mark}] {seg.name}: {seg.detail}")
+        for c in seg.checks:
+            print(f"      - {c}")
+        all_ok = all_ok and seg.ok
+    return 0 if all_ok else 1
+
+
+def _demo_role_key(settings: Settings, role: str) -> str | None:
+    """Tao caller key tam cho role khi co DATABASE_URL (sandbox only)."""
+    if not settings.database_url:
+        return None
+    try:
+        import psycopg
+
+        from odoo_governed.auth.keys import generate_api_key, hash_api_key
+
+        key = generate_api_key()
+        with psycopg.connect(settings.database_url) as conn, conn.cursor() as cur:
+            cur.execute(
+                "INSERT INTO api_keys (key_id, env, key_sha256, caller_id, caller_role) "
+                "VALUES (gen_random_uuid(), %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+                (settings.app_env, hash_api_key(key), f"demo-rehearse-{role}", role),
+            )
+        return key
+    except Exception:
+        return None
+
+
+def _unwrap_tool_result(raw: dict) -> dict:
+    """Boc JSON-RPC/MCP envelope -> dict ToolResponse cua kernel."""
+    res = raw.get("result", raw) if isinstance(raw, dict) else {}
+    if isinstance(res, dict):
+        sc = res.get("structuredContent")
+        if isinstance(sc, dict):
+            return sc
+        for block in res.get("content") or []:
+            if isinstance(block, dict) and block.get("type") == "text":
+                try:
+                    obj = json.loads(block["text"])
+                except (ValueError, KeyError):
+                    continue
+                if isinstance(obj, dict):
+                    return obj
+    if isinstance(res, dict):
+        return res
+    return {"ok": False, "error": {"code": "BAD_RESPONSE", "message": str(raw)[:200]}}
+
+
 def seed_mcp_caller_key(settings: Settings) -> str | None:
     """Tao 1 MCP caller key role admin cho demo (neu co DATABASE_URL)."""
     if not settings.database_url:

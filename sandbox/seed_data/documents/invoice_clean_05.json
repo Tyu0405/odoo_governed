@@ -1,0 +1,28 @@
+{
+  "vendor_name": "NCC Demo Thanh Long",
+  "vendor_vat": "SBVN00000105",
+  "vendor_email": "sales@demo-vendor5.example.com",
+  "invoice_ref": "INV-DEMO-0005",
+  "invoice_date": "2026-12-05",
+  "due_date": "2027-01-04",
+  "currency": "VND",
+  "lines": [
+    {
+      "description": "Man hinh 27in Demo v2",
+      "quantity": 3,
+      "unit_price": 5460000,
+      "tax_rate": 0.1,
+      "line_subtotal": 16380000
+    }
+  ],
+  "subtotal": 16380000,
+  "tax_total": 1638000,
+  "grand_total": 18018000,
+  "field_confidence": {
+    "invoice_ref": 0.98,
+    "invoice_date": 0.98,
+    "subtotal": 0.99,
+    "tax_total": 0.99,
+    "grand_total": 0.99
+  }
+}

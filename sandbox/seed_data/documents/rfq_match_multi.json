@@ -1,0 +1,25 @@
+{
+  "company_name": "Cong ty Demo Beta",
+  "contact_name": "Nguyen Van Demo",
+  "email": "contact2@demo-customer2.example.com",
+  "phone": "+84900000002",
+  "summary": "Bao gia 5 laptop SKU-101 va 20 ban phim SKU-103 cho van phong moi.",
+  "requested_items": [
+    {
+      "sku_or_name": "SKU-101",
+      "quantity": 5,
+      "notes": null
+    },
+    {
+      "sku_or_name": "SKU-103",
+      "quantity": 20,
+      "notes": null
+    }
+  ],
+  "requested_delivery_date": "2027-01-15",
+  "budget": null,
+  "field_confidence": {
+    "company_name": 0.97,
+    "email": 0.99
+  }
+}

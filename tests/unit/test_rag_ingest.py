@@ -69,8 +69,8 @@ def test_ingest_seed_docs_and_idempotent() -> None:
     store = InMemoryRagStore()
     emb = _embedder()
     rep = ingest_directory(store, emb, SEED_DIR / "sop_docs", env="sandbox")
-    assert rep.scanned_files == 3
-    assert rep.inserted == 3
+    assert rep.scanned_files == 6
+    assert rep.inserted == 6
     assert rep.chunks_written > 0
 
     docs = store.list_documents("sandbox")
@@ -82,8 +82,8 @@ def test_ingest_seed_docs_and_idempotent() -> None:
 
     # Chay lai -> idempotent, khong tao trung
     rep2 = ingest_directory(store, emb, SEED_DIR / "sop_docs", env="sandbox")
-    assert rep2.inserted == 0 and rep2.skipped == 3
-    assert len(store.list_documents("sandbox")) == 3
+    assert rep2.inserted == 0 and rep2.skipped == 6
+    assert len(store.list_documents("sandbox")) == 6
 
 
 def test_ingest_updates_changed_file(tmp_path: Path) -> None:
@@ -128,7 +128,7 @@ def test_reindex_on_model_change() -> None:
 
     alt = _AltModel(dim=64)
     rep = reindex_documents(store, alt, "sandbox")
-    assert rep["docs_reindexed"] == 3
+    assert rep["docs_reindexed"] == 6
     assert rep["chunks_reindexed"] > 0
     assert all(d.embedding_model == "test-model-v2" for d in store.list_documents("sandbox"))
 

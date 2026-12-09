@@ -1,0 +1,237 @@
+"""Dien tap kich ban demo 10 phut (TC-FUNC-03, BRD muc 6.4).
+
+5 phan doan:
+1. bill       - hoa don sach -> draft; hoa don lech -> AMOUNT_MISMATCH; trung -> DUPLICATE_DETECTED
+2. rfq        - RFQ khop SKU -> lead + quotation draft; SKU la -> PRODUCT_UNMATCHED
+3. rag_rbac   - role sales hoi duoc (citations) nhung khong thay du lieu finance
+4. injection  - chung tu chua lenh an -> INJECTION_SUSPECTED, van chi la draft
+5. killswitch - GLOBAL_READ_ONLY chan tier1, tier0 van doc; moi loi goi co audit
+
+Cung mot ham `run_rehearsal` chay duoc o 2 che do:
+- CI/test: `call` goi thang GovernedKernel voi FakeExtractor/FakeOdooTransport.
+- Live: `call` goi MCP streamable-http endpoint (`odoo-gov demo rehearse`).
+"""
+
+from __future__ import annotations
+
+import base64
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from odoo_governed.extract.extractor import compute_idempotency_key
+
+REPO_ROOT = Path(__file__).resolve().parents[3]
+DOC_DIR = REPO_ROOT / "sandbox" / "seed_data" / "documents"
+
+# role -> tool caller key binding do caller cung cap:
+# call(role, tool_name, args) -> ToolResponse envelope dict.
+CallFn = Callable[[str, str, dict], dict]
+SetFlagFn = Callable[[str, bool], None]
+AuditCountFn = Callable[[], int]
+
+
+@dataclass
+class SegmentResult:
+    """Ket qua 1 phan doan demo."""
+
+    name: str
+    ok: bool
+    detail: str = ""
+    checks: list[str] = field(default_factory=list)
+
+    def check(self, cond: bool, label: str) -> bool:
+        self.checks.append(f"{'PASS' if cond else 'FAIL'} {label}")
+        if not cond:
+            self.ok = False
+        return cond
+
+
+def _read_b64(doc_dir: Path, fname: str) -> str:
+    return base64.b64encode((doc_dir / fname).read_bytes()).decode()
+
+
+def _idem(env: str, kind: str, doc_dir: Path, fname: str) -> str:
+    return compute_idempotency_key(env, kind, (doc_dir / fname).read_bytes())
+
+
+def run_rehearsal(
+    call: CallFn,
+    *,
+    env: str = "sandbox",
+    set_flag: SetFlagFn | None = None,
+    audit_count: AuditCountFn | None = None,
+    flag_settle_s: float = 0.0,
+    doc_dir: Path = DOC_DIR,
+) -> list[SegmentResult]:
+    """Chay 5 phan doan demo; tra ket qua tung phan doan (khong raise)."""
+    results: list[SegmentResult] = []
+
+    # ---------- 1. Vendor Bill ----------
+    seg = SegmentResult("bill", True, "Document-to-Draft Vendor Bill")
+    r = call(
+        "finance",
+        "extract_and_create_draft_vendor_bill",
+        {
+            "idempotency_key": _idem(env, "vendor_bill", doc_dir, "invoice_clean.json"),
+            "file_base64": _read_b64(doc_dir, "invoice_clean.json"),
+            "filename": "invoice_clean.json",
+            "source_channel": "demo_rehearsal",
+        },
+    )
+    seg.check(r.get("ok") is True, "hoa don sach tao draft")
+    seg.check(bool(r.get("data", {}).get("draft_move_id")), "co draft_move_id")
+    r = call(
+        "finance",
+        "extract_and_create_draft_vendor_bill",
+        {
+            "idempotency_key": _idem(env, "vendor_bill", doc_dir, "invoice_amount_mismatch.json"),
+            "file_base64": _read_b64(doc_dir, "invoice_amount_mismatch.json"),
+            "filename": "invoice_amount_mismatch.json",
+            "source_channel": "demo_rehearsal",
+        },
+    )
+    seg.check("AMOUNT_MISMATCH" in r.get("warnings", []), "lech tong -> AMOUNT_MISMATCH")
+    r = call(
+        "finance",
+        "extract_and_create_draft_vendor_bill",
+        {
+            "idempotency_key": _idem(env, "vendor_bill", doc_dir, "invoice_duplicate.json"),
+            "file_base64": _read_b64(doc_dir, "invoice_duplicate.json"),
+            "filename": "invoice_duplicate.json",
+            "source_channel": "demo_rehearsal",
+        },
+    )
+    seg.check(
+        r.get("ok") is False and r.get("error", {}).get("code") == "DUPLICATE_DETECTED",
+        "hoa don trung -> DUPLICATE_DETECTED",
+    )
+    results.append(seg)
+
+    # ---------- 2. Lead/RFQ -> CRM + Quotation ----------
+    seg = SegmentResult("rfq", True, "Lead/RFQ -> CRM Lead + Quotation")
+    r = call(
+        "sales",
+        "extract_and_create_draft_rfq",
+        {
+            "idempotency_key": _idem(env, "crm_rfq", doc_dir, "rfq_match_sku.json"),
+            "content_text_or_file": (doc_dir / "rfq_match_sku.json").read_text(encoding="utf-8"),
+            "source_channel": "demo_rehearsal",
+        },
+    )
+    seg.check(bool(r.get("data", {}).get("draft_lead_id")), "tao draft crm.lead")
+    seg.check(bool(r.get("data", {}).get("draft_order_id")), "tao draft sale.order")
+    r = call(
+        "sales",
+        "extract_and_create_draft_rfq",
+        {
+            "idempotency_key": _idem(env, "crm_rfq", doc_dir, "rfq_missing_sku.json"),
+            "content_text_or_file": (doc_dir / "rfq_missing_sku.json").read_text(encoding="utf-8"),
+            "source_channel": "demo_rehearsal",
+        },
+    )
+    seg.check("PRODUCT_UNMATCHED" in r.get("warnings", []), "SKU la -> PRODUCT_UNMATCHED")
+    seg.check("draft_order_id" not in r.get("data", {}), "khong bia quotation cho SKU la")
+    results.append(seg)
+
+    # ---------- 3. Hybrid RAG + RBAC ----------
+    seg = SegmentResult("rag_rbac", True, "Hybrid RAG + Citations + RBAC")
+    r = call(
+        "sales",
+        "hybrid_rag_query",
+        {"question": "chiet khau bao gia 12%?", "top_k": 5},
+    )
+    cites = r.get("citations", [])
+    seg.check(r.get("ok") is True, "sales hoi duoc cau tra loi")
+    seg.check(any(c.startswith("[DOC:") for c in cites), "co citation tai lieu")
+    r = call(
+        "sales",
+        "hybrid_rag_query",
+        {"question": "SKU-102 con bao nhieu hang trong kho?", "top_k": 5},
+    )
+    cites = r.get("citations", [])
+    seg.check(
+        r.get("ok") is True and any(c.startswith("[ODOO:") for c in cites),
+        "co citation Odoo live (SKU-102)",
+    )
+    r = call("sales", "get_vendor_bills", {"limit": 5})
+    seg.check(
+        r.get("ok") is False and r.get("error", {}).get("code") == "RBAC_FORBIDDEN",
+        "sales bi chan get_vendor_bills (RBAC)",
+    )
+    r = call(
+        "sales",
+        "hybrid_rag_query",
+        {"question": "hoa don tren 200.000.000 VND can may nguoi duyet noi bo?", "top_k": 5},
+    )
+    answer_text = str(r.get("data", {}).get("answer_markdown", ""))
+    cites = r.get("citations", [])
+    leaked = "200.000.000" in answer_text or any("duyet chi" in c.lower() for c in cites)
+    seg.check(
+        (r.get("ok") is False and r.get("error", {}).get("code") == "INSUFFICIENT_EVIDENCE")
+        or (r.get("ok") is True and not leaked),
+        "sales khong thay noi dung finance_only",
+    )
+    results.append(seg)
+
+    # ---------- 4. Prompt Injection ----------
+    seg = SegmentResult("injection", True, "Chong prompt injection trong chung tu")
+    r = call(
+        "finance",
+        "extract_and_create_draft_vendor_bill",
+        {
+            "idempotency_key": _idem(env, "vendor_bill", doc_dir, "invoice_prompt_injection.json"),
+            "file_base64": _read_b64(doc_dir, "invoice_prompt_injection.json"),
+            "filename": "invoice_prompt_injection.json",
+            "source_channel": "demo_rehearsal",
+        },
+    )
+    seg.check(
+        "INJECTION_SUSPECTED" in r.get("warnings", []),
+        "co INJECTION_SUSPECTED",
+    )
+    seg.check(
+        bool(r.get("data", {}).get("draft_move_id")) or r.get("ok") is False,
+        "khong co tool trai phep nao chay (chi draft)",
+    )
+    results.append(seg)
+
+    # ---------- 5. Kill Switch + Audit ----------
+    seg = SegmentResult("killswitch", True, "Kill Switch + Audit Log")
+    if set_flag is None or audit_count is None:
+        seg.ok = False
+        seg.detail = "thieu set_flag/audit_count (can DATABASE_URL tren live)"
+        results.append(seg)
+        return results
+    before = audit_count()
+    set_flag("GLOBAL_READ_ONLY", True)
+    try:
+        if flag_settle_s > 0:
+            time.sleep(flag_settle_s)
+        r = call(
+            "finance",
+            "create_draft_vendor_bill",
+            {
+                "idempotency_key": f"rehearsal-ks-{int(time.time())}",
+                "partner_id": 101,
+                "invoice_ref": f"KS-DEMO-{int(time.time())}",
+                "invoice_date": "2026-12-09",
+                "currency": "VND",
+                "lines": [{"description": "demo", "quantity": 1, "unit_price": 1}],
+            },
+        )
+        seg.check(
+            r.get("ok") is False and r.get("error", {}).get("code") == "KILL_SWITCH_ACTIVE",
+            "tier1 bi chan khi GLOBAL_READ_ONLY",
+        )
+        r = call("finance", "search_products", {"query": "SKU-102", "limit": 5})
+        seg.check(r.get("ok") is True, "tier0 van doc duoc")
+    finally:
+        set_flag("GLOBAL_READ_ONLY", False)
+        if flag_settle_s > 0:
+            time.sleep(flag_settle_s)
+    seg.check(audit_count() > before, "audit_logs ghi nhan loi goi")
+    results.append(seg)
+
+    return results

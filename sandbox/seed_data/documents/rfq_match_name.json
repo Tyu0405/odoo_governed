@@ -1,0 +1,20 @@
+{
+  "company_name": "Cong ty Demo Gamma",
+  "contact_name": "Nguyen Van Demo",
+  "email": "contact3@demo-customer3.example.com",
+  "phone": "+84900000003",
+  "summary": "Can bao gia 10 man hinh 27 inch loai v2 cho phong thiet ke.",
+  "requested_items": [
+    {
+      "sku_or_name": "Man hinh 27in Demo v2",
+      "quantity": 10,
+      "notes": null
+    }
+  ],
+  "requested_delivery_date": "2027-01-10",
+  "budget": null,
+  "field_confidence": {
+    "company_name": 0.97,
+    "email": 0.99
+  }
+}

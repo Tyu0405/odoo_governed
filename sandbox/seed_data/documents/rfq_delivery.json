@@ -1,0 +1,20 @@
+{
+  "company_name": "Cong ty Demo Gamma",
+  "contact_name": "Nguyen Van Demo",
+  "email": "contact3@demo-customer3.example.com",
+  "phone": "+84900000003",
+  "summary": "Can bao gia 15 ban phim co SKU-107 giao gap trong tuan.",
+  "requested_items": [
+    {
+      "sku_or_name": "SKU-107",
+      "quantity": 15,
+      "notes": "giao gap"
+    }
+  ],
+  "requested_delivery_date": "2026-12-15",
+  "budget": null,
+  "field_confidence": {
+    "company_name": 0.97,
+    "email": 0.99
+  }
+}

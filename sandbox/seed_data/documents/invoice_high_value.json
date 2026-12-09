@@ -1,0 +1,28 @@
+{
+  "vendor_name": "NCC Demo Hoang Gia",
+  "vendor_vat": "SBVN00000106",
+  "vendor_email": "sales@demo-vendor6.example.com",
+  "invoice_ref": "INV-DEMO-0008",
+  "invoice_date": "2026-12-08",
+  "due_date": "2027-01-07",
+  "currency": "VND",
+  "lines": [
+    {
+      "description": "May tinh xach tay Demo v5",
+      "quantity": 15,
+      "unit_price": 18000000,
+      "tax_rate": 0.1,
+      "line_subtotal": 270000000
+    }
+  ],
+  "subtotal": 270000000,
+  "tax_total": 27000000,
+  "grand_total": 297000000,
+  "field_confidence": {
+    "invoice_ref": 0.98,
+    "invoice_date": 0.98,
+    "subtotal": 0.99,
+    "tax_total": 0.99,
+    "grand_total": 0.99
+  }
+}

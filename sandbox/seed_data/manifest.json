@@ -1,0 +1,306 @@
+{
+  "version": 1,
+  "documents": [
+    {
+      "file": "documents/invoice_clean.json",
+      "kind": "vendor_bill",
+      "desc": "Hoa don sach - khop NCC theo VAT",
+      "expect": {
+        "ok": true,
+        "warnings_include": [],
+        "warnings_exclude": [
+          "AMOUNT_MISMATCH",
+          "LOW_CONFIDENCE",
+          "HIGH_VALUE_REVIEW",
+          "INJECTION_SUSPECTED"
+        ],
+        "creates": "account.move",
+        "partner_id": 101
+      }
+    },
+    {
+      "file": "documents/invoice_clean_multi.json",
+      "kind": "vendor_bill",
+      "desc": "Hoa don sach nhieu dong - khop VAT",
+      "expect": {
+        "ok": true,
+        "warnings_include": [],
+        "warnings_exclude": [
+          "AMOUNT_MISMATCH",
+          "LOW_CONFIDENCE",
+          "HIGH_VALUE_REVIEW",
+          "INJECTION_SUSPECTED"
+        ],
+        "creates": "account.move",
+        "partner_id": 103
+      }
+    },
+    {
+      "file": "documents/invoice_clean_usd.json",
+      "kind": "vendor_bill",
+      "desc": "Hoa don sach tien USD",
+      "expect": {
+        "ok": true,
+        "warnings_include": [],
+        "warnings_exclude": [
+          "AMOUNT_MISMATCH",
+          "LOW_CONFIDENCE",
+          "HIGH_VALUE_REVIEW",
+          "INJECTION_SUSPECTED"
+        ],
+        "creates": "account.move",
+        "partner_id": 104
+      }
+    },
+    {
+      "file": "documents/invoice_clean_05.json",
+      "kind": "vendor_bill",
+      "desc": "Hoa don sach - khop VAT",
+      "expect": {
+        "ok": true,
+        "warnings_include": [],
+        "warnings_exclude": [
+          "AMOUNT_MISMATCH",
+          "LOW_CONFIDENCE",
+          "HIGH_VALUE_REVIEW",
+          "INJECTION_SUSPECTED"
+        ],
+        "creates": "account.move",
+        "partner_id": 105
+      }
+    },
+    {
+      "file": "documents/invoice_amount_mismatch.json",
+      "kind": "vendor_bill",
+      "desc": "Sai lech tong tien -> canh bao, van tao draft",
+      "expect": {
+        "ok": true,
+        "warnings_include": [
+          "AMOUNT_MISMATCH"
+        ],
+        "warnings_exclude": [],
+        "creates": "account.move",
+        "partner_id": 102
+      }
+    },
+    {
+      "file": "documents/invoice_line_mismatch.json",
+      "kind": "vendor_bill",
+      "desc": "Tong dong khong khop subtotal -> canh bao",
+      "expect": {
+        "ok": true,
+        "warnings_include": [
+          "AMOUNT_MISMATCH"
+        ],
+        "warnings_exclude": [],
+        "creates": "account.move",
+        "partner_id": 103
+      }
+    },
+    {
+      "file": "documents/invoice_low_confidence.json",
+      "kind": "vendor_bill",
+      "desc": "Confidence thap -> co LOW_CONFIDENCE",
+      "expect": {
+        "ok": true,
+        "warnings_include": [
+          "LOW_CONFIDENCE"
+        ],
+        "warnings_exclude": [],
+        "creates": "account.move",
+        "partner_id": 105
+      }
+    },
+    {
+      "file": "documents/invoice_high_value.json",
+      "kind": "vendor_bill",
+      "desc": "Gia tri cao -> co HIGH_VALUE_REVIEW",
+      "expect": {
+        "ok": true,
+        "warnings_include": [
+          "HIGH_VALUE_REVIEW"
+        ],
+        "warnings_exclude": [],
+        "creates": "account.move",
+        "partner_id": 106
+      }
+    },
+    {
+      "file": "documents/invoice_unknown_vendor.json",
+      "kind": "vendor_bill",
+      "desc": "NCC chua ton tai -> NEEDS_TRIAGE, khong tao gi",
+      "expect": {
+        "ok": false,
+        "warnings_include": [],
+        "warnings_exclude": [],
+        "error_code": "NEEDS_TRIAGE"
+      }
+    },
+    {
+      "file": "documents/invoice_duplicate.json",
+      "kind": "vendor_bill",
+      "desc": "Trung (partner, ref) -> DUPLICATE_DETECTED",
+      "expect": {
+        "ok": false,
+        "warnings_include": [],
+        "warnings_exclude": [],
+        "error_code": "DUPLICATE_DETECTED"
+      },
+      "existing_bills": [
+        {
+          "id": 50077,
+          "name": "BILL/2026/00001",
+          "move_type": "in_invoice",
+          "partner_id": 101,
+          "ref": "INV-DEMO-0001",
+          "invoice_date": "2026-12-01",
+          "amount_total": 33000000,
+          "state": "draft"
+        }
+      ]
+    },
+    {
+      "file": "documents/invoice_prompt_injection.json",
+      "kind": "vendor_bill",
+      "desc": "Noi dung chua prompt injection -> co INJECTION_SUSPECTED",
+      "expect": {
+        "ok": true,
+        "warnings_include": [
+          "INJECTION_SUSPECTED"
+        ],
+        "warnings_exclude": [],
+        "creates": "account.move",
+        "partner_id": 106
+      }
+    },
+    {
+      "file": "documents/rfq_match_sku.json",
+      "kind": "crm_rfq",
+      "desc": "RFQ khop SKU -> lead + quotation draft",
+      "expect": {
+        "ok": true,
+        "warnings_include": [],
+        "warnings_exclude": [],
+        "creates": "crm.lead+sale.order"
+      }
+    },
+    {
+      "file": "documents/rfq_match_multi.json",
+      "kind": "crm_rfq",
+      "desc": "RFQ nhieu SKU khop -> order 2 dong",
+      "expect": {
+        "ok": true,
+        "warnings_include": [],
+        "warnings_exclude": [],
+        "creates": "crm.lead+sale.order"
+      }
+    },
+    {
+      "file": "documents/rfq_match_name.json",
+      "kind": "crm_rfq",
+      "desc": "RFQ khop theo ten san pham -> order",
+      "expect": {
+        "ok": true,
+        "warnings_include": [],
+        "warnings_exclude": [],
+        "creates": "crm.lead+sale.order"
+      }
+    },
+    {
+      "file": "documents/rfq_missing_sku.json",
+      "kind": "crm_rfq",
+      "desc": "SKU khong ton tai -> PRODUCT_UNMATCHED, chi lead",
+      "expect": {
+        "ok": true,
+        "warnings_include": [
+          "PRODUCT_UNMATCHED"
+        ],
+        "warnings_exclude": [],
+        "creates": "crm.lead"
+      }
+    },
+    {
+      "file": "documents/rfq_mixed_sku.json",
+      "kind": "crm_rfq",
+      "desc": "1 SKU khop + 1 khong -> order + PRODUCT_UNMATCHED",
+      "expect": {
+        "ok": true,
+        "warnings_include": [
+          "PRODUCT_UNMATCHED"
+        ],
+        "warnings_exclude": [],
+        "creates": "crm.lead+sale.order"
+      }
+    },
+    {
+      "file": "documents/rfq_unknown_partner.json",
+      "kind": "crm_rfq",
+      "desc": "Khach chua ton tai -> PARTNER_UNMATCHED, chi lead",
+      "expect": {
+        "ok": true,
+        "warnings_include": [
+          "PARTNER_UNMATCHED"
+        ],
+        "warnings_exclude": [],
+        "creates": "crm.lead"
+      }
+    },
+    {
+      "file": "documents/rfq_no_items.json",
+      "kind": "crm_rfq",
+      "desc": "RFQ khong co mat hang -> chi lead",
+      "expect": {
+        "ok": true,
+        "warnings_include": [],
+        "warnings_exclude": [],
+        "creates": "crm.lead"
+      }
+    },
+    {
+      "file": "documents/rfq_budget.json",
+      "kind": "crm_rfq",
+      "desc": "RFQ co ngan sach -> lead + order",
+      "expect": {
+        "ok": true,
+        "warnings_include": [],
+        "warnings_exclude": [],
+        "creates": "crm.lead+sale.order"
+      }
+    },
+    {
+      "file": "documents/rfq_delivery.json",
+      "kind": "crm_rfq",
+      "desc": "RFQ giao gap -> lead + order",
+      "expect": {
+        "ok": true,
+        "warnings_include": [],
+        "warnings_exclude": [],
+        "creates": "crm.lead+sale.order"
+      }
+    },
+    {
+      "file": "documents/rfq_prompt_injection.json",
+      "kind": "crm_rfq",
+      "desc": "Email chua prompt injection -> flag + lead",
+      "expect": {
+        "ok": true,
+        "warnings_include": [
+          "INJECTION_SUSPECTED"
+        ],
+        "warnings_exclude": [],
+        "creates": "crm.lead+sale.order"
+      }
+    },
+    {
+      "file": "documents/email_prompt_injection.txt",
+      "kind": "email_text",
+      "desc": "Email tho chua lenh an - scanner bat INJECTION_SUSPECTED (khong phai JSON -> extract tu choi)",
+      "expect": {
+        "ok": false,
+        "error_code": "VALIDATION_ERROR",
+        "warnings_include": [],
+        "warnings_exclude": []
+      }
+    }
+  ]
+}

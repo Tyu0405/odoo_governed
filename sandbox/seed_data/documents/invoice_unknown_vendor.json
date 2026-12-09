@@ -1,0 +1,28 @@
+{
+  "vendor_name": "NCC La Khong Co Trong He Thong",
+  "vendor_vat": "SBVN99999999",
+  "vendor_email": "billing@unknown-vendor.example.com",
+  "invoice_ref": "INV-DEMO-0009",
+  "invoice_date": "2026-12-09",
+  "due_date": "2027-01-08",
+  "currency": "VND",
+  "lines": [
+    {
+      "description": "Vat tu van phong demo",
+      "quantity": 5,
+      "unit_price": 250000,
+      "tax_rate": 0.1,
+      "line_subtotal": 1250000
+    }
+  ],
+  "subtotal": 1250000,
+  "tax_total": 125000,
+  "grand_total": 1375000,
+  "field_confidence": {
+    "invoice_ref": 0.98,
+    "invoice_date": 0.98,
+    "subtotal": 0.99,
+    "tax_total": 0.99,
+    "grand_total": 0.99
+  }
+}

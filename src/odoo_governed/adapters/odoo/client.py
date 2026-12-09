@@ -61,21 +61,115 @@ def _norm_vat(vat: str) -> str:
     return re.sub(r"[^0-9A-Za-z]", "", vat).upper()
 
 
+# ---------- mini domain evaluator (chi cho FakeOdooTransport filtered) ----------
+
+
+def _row_value(row: dict[str, Any], field: str) -> Any:
+    """Unwrap many2one [id, name] -> id."""
+    v = row.get(field)
+    if isinstance(v, (list, tuple)) and v:
+        return v[0]
+    return v
+
+
+def _leaf_match(row: dict[str, Any], leaf: list[Any]) -> bool:
+    field, op = str(leaf[0]), str(leaf[1])
+    val = leaf[2] if len(leaf) > 2 else None
+    cur = _row_value(row, field)
+    if op == "=":
+        return cur == val
+    if op == "!=":
+        return cur != val
+    if op == "in":
+        return cur in (val or [])
+    if op == "not in":
+        return cur not in (val or [])
+    if op in (">", ">=", "<", "<="):
+        if cur is None:
+            return False
+        if op == ">":
+            return cur > val
+        if op == ">=":
+            return cur >= val
+        if op == "<":
+            return cur < val
+        return cur <= val
+    if op in ("like", "ilike", "=like", "=ilike"):
+        if cur is None:
+            return False
+        s, p = str(cur), str(val)
+        if "ilike" in op:
+            s, p = s.lower(), p.lower()
+        return s == p if op.startswith("=") else p in s
+    # Operator la (child_of, =?, ...) -> permissive: fake chi mo phong
+    # cac op ma OdooAdapter dung.
+    return True
+
+
+def _eval_node(row: dict[str, Any], node: Any) -> bool:
+    if isinstance(node, tuple) and node and node[0] in ("and", "or", "not"):
+        if node[0] == "and":
+            return _eval_node(row, node[1]) and _eval_node(row, node[2])
+        if node[0] == "or":
+            return _eval_node(row, node[1]) or _eval_node(row, node[2])
+        return not _eval_node(row, node[1])
+    if isinstance(node, tuple) and node and node[0] == "leaf":
+        return _leaf_match(row, list(node[1]))
+    return _leaf_match(row, list(node))
+
+
+def eval_domain(row: dict[str, Any], domain: list[Any]) -> bool:
+    """Danh gia domain Odoo (prefix notation, implicit AND) tren 1 row."""
+    tokens = list(domain or [])
+
+    def parse_one() -> Any:
+        t = tokens.pop(0)
+        if t == "|":
+            return ("or", parse_one(), parse_one())
+        if t == "&":
+            return ("and", parse_one(), parse_one())
+        if t == "!":
+            return ("not", parse_one())
+        return ("leaf", t)
+
+    exprs: list[Any] = []
+    while tokens:
+        exprs.append(parse_one())
+    return all(_eval_node(row, e) for e in exprs)
+
+
 class FakeOdooTransport:
     """Transport gia lap cho test/sandbox: tra du lieu fixture, khong goi mang.
 
     Fixture key: `"{model}.{method}"` roi fallback `"{model}"`.
+    `filter_domains=True` bat mini domain evaluator: search_read/search_count
+    loc theo domain, read loc theo ids, create append row vao fixture (mo
+    phong Odoo that de test doi chieu/dup-check y nghia).
     """
 
-    def __init__(self, fixtures: dict[str, Any] | None = None, *, db: str = "odoo_sandbox") -> None:
-        self._fixtures = fixtures or {}
+    def __init__(
+        self,
+        fixtures: dict[str, Any] | None = None,
+        *,
+        db: str = "odoo_sandbox",
+        filter_domains: bool = False,
+    ) -> None:
+        self._fixtures = {k: [dict(r) for r in v] for k, v in (fixtures or {}).items()}
         self._db = db
+        self._filter = filter_domains
+        self._next_id = 500_001
         self.calls: list[tuple[str, str]] = []
         self.created: list[tuple[str, dict[str, Any]]] = []
         self.posted_notes: list[tuple[str, int, str]] = []
 
     def db_name(self) -> str:
         return self._db
+
+    def _search(self, key: str, model: str, domain: list[Any] | None) -> list[dict[str, Any]]:
+        rows = self._fixtures.get(key, self._fixtures.get(model, []))
+        if not self._filter:
+            return list(rows)
+        return [dict(r) for r in rows if eval_domain(r, domain or [])]
 
     def call(
         self,
@@ -92,11 +186,33 @@ class FakeOdooTransport:
             vals_list = (kwargs or {}).get("vals_list") or [{}]
             vals = vals_list[0] if isinstance(vals_list, list) else dict(vals_list)
             self.created.append((model, dict(vals)))
-            return [len(self.created)]
+            if not self._filter:
+                return [len(self.created)]
+            new_id = self._next_id
+            self._next_id += 1
+            row = dict(vals)
+            row.setdefault("id", new_id)
+            row.setdefault("state", "draft")
+            self._fixtures.setdefault(model, []).append(row)
+            return [new_id]
         if method == "message_post":
             self.posted_notes.append((model, (ids or [0])[0], str((kwargs or {}).get("body", ""))))
             return [len(self.posted_notes)]
-        return self._fixtures.get(key, self._fixtures.get(model, []))
+        if not self._filter:
+            return self._fixtures.get(key, self._fixtures.get(model, []))
+        if method == "read":
+            wanted = set(ids or [])
+            return [r for r in self._search(key, model, None) if int(r.get("id") or 0) in wanted]
+        if method == "search_count":
+            return len(self._search(key, model, (kwargs or {}).get("domain")))
+        if method == "search_read":
+            rows = self._search(key, model, (kwargs or {}).get("domain"))
+            fields = (kwargs or {}).get("fields")
+            if fields:
+                keep = set(fields) | {"id"}
+                rows = [{k: v for k, v in r.items() if k in keep} for r in rows]
+            return rows
+        return list(self._fixtures.get(key, self._fixtures.get(model, [])))
 
 
 class OdooAdapter:
