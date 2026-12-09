@@ -20,7 +20,7 @@ from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, BinaryIO
+from typing import Any, BinaryIO, Protocol
 
 from odoo_governed import __version__
 from odoo_governed.errors import ErrorCode, GovernedError
@@ -114,10 +114,16 @@ def iter_audit_rows(
                 yield {k: _jsonable(v) for k, v in row.items()}
 
 
+class _Hasher(Protocol):
+    """Giao dien toi thieu cua hash object (hashlib.sha256()...)."""
+
+    def update(self, data: bytes) -> None: ...
+
+
 class _HashingWriter:
     """Boc BinaryIO: cap nhat sha256 tren moi byte ghi ra dia."""
 
-    def __init__(self, raw: BinaryIO, hasher: hashlib._Hash) -> None:
+    def __init__(self, raw: BinaryIO, hasher: _Hasher) -> None:
         self._raw = raw
         self._hasher = hasher
 

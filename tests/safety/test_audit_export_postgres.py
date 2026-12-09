@@ -23,8 +23,9 @@ from odoo_governed.db.migrate import apply_migrations
 pytestmark = pytest.mark.postgres
 
 DB_URL = os.environ.get("GOV_TEST_DATABASE_URL", "")
-RO_ROLE = "gov_audit_ro_test"
-RO_PW = "ro_test_pw"  # khong phai secret that - chi trong DB test CI
+# Role NOLOGIN tu migration 0002; test tu dat password tam (khong commit mat khau).
+RO_ROLE = "mcp_audit_ro"
+RO_PW = "ro_test_pw"  # mat khau tam chi ton tai trong DB test CI
 
 
 def _insert(conninfo: str, ts: str, *, env: str = "sandbox", trace: str) -> None:
@@ -51,15 +52,10 @@ def conninfo() -> str:
     if not DB_URL:
         pytest.skip("GOV_TEST_DATABASE_URL chua set - can pgvector/pgvector:pg16")
     apply_migrations(DB_URL)
-    # Role chi-SELECT de chung minh export doc duoc bang quyen toi thieu.
+    # mcp_audit_ro duoc migration 0002 tao NOLOGIN: test bat LOGIN + dat
+    # password tam de chung minh export doc duoc bang quyen chi-SELECT.
     with psycopg.connect(DB_URL, autocommit=True) as conn, conn.cursor() as cur:
-        ddl = (
-            f"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{RO_ROLE}') "  # noqa: S608 - ten role la hang test
-            f"THEN CREATE ROLE {RO_ROLE} LOGIN; END IF; END $$"
-        )
-        cur.execute(ddl)  # role name la hang test, khong phai input
         cur.execute(f"ALTER ROLE {RO_ROLE} LOGIN PASSWORD '{RO_PW}'")
-        cur.execute(f"GRANT SELECT ON audit_logs TO {RO_ROLE}")
     return DB_URL
 
 
