@@ -5,12 +5,13 @@
 # va dung DB rieng `odoo_gov_prod` (pgvector + audit) o day.
 #
 # Khong publish cong DB; MCP chi bind 127.0.0.1 (remote qua VPN/Reverse Proxy TLS).
+# Secret qua env_file .env.prod (gitignored) - KHONG hardcode trong file nay.
 
 name: odoo-gov-prod
 
 services:
   gov-db:
-    image: pgvector/pgvector:pg16
+    image: pgvector/pgvector:0.8.7-pg16-trixie
     environment:
       POSTGRES_DB: odoo_gov_prod
       POSTGRES_USER: odoo_gov
@@ -22,6 +23,19 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
+    security_opt:
+      - no-new-privileges:true
+    # postgres image entrypoint step-down bang gosu: can SETUID/SETGID/CHOWN
+    # cho lan init dau tien; con lai drop ALL.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+    pids_limit: 200
+    restart: unless-stopped
     networks: [gov]
 
   mcp:
@@ -44,8 +58,33 @@ services:
       MCP_TRANSPORT: streamable-http
       MCP_HOST: 127.0.0.1
       MCP_PORT: "8000"
+      HF_HOME: /data/hf
+    # user khong root (trung USER app uid 10001 trong Dockerfile) - ghi ro
+    # de ro rang + phong truong hop image bi chay lai bang tag khac.
+    user: "10001:10001"
+    read_only: true
+    tmpfs:
+      - /tmp
+    volumes:
+      - mcp-hf-cache:/data/hf
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 768M
+    pids_limit: 200
     ports:
       - "127.0.0.1:8000:8000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/healthz',timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      start_period: 20s
+      retries: 12
     networks: [gov]
 
 networks:
@@ -54,3 +93,4 @@ networks:
 
 volumes:
   gov-db-data:
+  mcp-hf-cache:
